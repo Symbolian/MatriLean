@@ -1,0 +1,14 @@
+diff --git a/lakefile.toml b/lakefile.toml
+index 98731f4..d62a34b 100644
+--- a/lakefile.toml
++++ b/lakefile.toml
+@@ -29,3 +29,9 @@ globs = ["Lean4Lean.Experimental.+"]
+ name = "lean4lean"
+ root = "Main"
+ supportInterpreter = true
++
++# MatriLean: native timings for the comparison, not part of lean4lean
++[[lean_exe]]
++name = "l4lbench"
++root = "L4LBench"
++supportInterpreter = true

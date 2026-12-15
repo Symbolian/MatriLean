@@ -1,0 +1,8 @@
+.lake/
+*.lbs.out
+vendor/
+# the lean4lean programs are about 2 MB each: regenerate them
+out/L4L*.lbs
+out/t/*.lbs
+out/b/*.lbs
+out/scale/*.lbs

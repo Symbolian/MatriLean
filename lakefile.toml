@@ -1,0 +1,18 @@
+name = "leanlb"
+defaultTargets = ["LeanLB", "L4LShims", "MassimultTactic", "Props", "props"]
+
+[[lean_lib]]
+name = "LeanLB"
+
+[[lean_lib]]
+name = "MassimultTactic"
+
+[[lean_lib]]
+name = "Props"
+
+[[lean_exe]]
+name = "props"
+root = "PropsMain"
+
+[[lean_lib]]
+name = "L4LShims"
