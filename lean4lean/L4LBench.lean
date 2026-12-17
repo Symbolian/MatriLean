@@ -91,6 +91,14 @@ def zeroAddByRfl (env : Environment) : List Declaration :=
 def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := `Init }] {}
+  -- `l4lbench run <theorem | zero_add_rfl> <l4l | cpp>`: one check, its value and ms (leanbench)
+  if let ["run", n, which] := args then
+    let ds := if n == "zero_add_rfl" then zeroAddByRfl env else closure env n.toName
+    let t0 ← IO.monoNanosNow
+    let ok ← IO.lazyPure fun _ => if which == "cpp" then checkCpp ds else checkL4L ds
+    let t1 ← IO.monoNanosNow
+    IO.println s!"{if ok then 1 else 0} {(t1 - t0).toFloat / 1.0e6}"
+    return
   let names := if args.isEmpty then
       [``Nat.add_zero, ``Nat.zero_add, ``Nat.add_comm, ``List.length_append, ``List.append_assoc]
     else args.map String.toName

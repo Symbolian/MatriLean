@@ -6,3 +6,5 @@ out/L4L*.lbs
 out/t/*.lbs
 out/b/*.lbs
 out/scale/*.lbs
+# the benchmark's programs and kernel files: leanbench regenerates them
+out/bench/

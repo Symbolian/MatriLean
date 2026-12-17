@@ -145,3 +145,8 @@ namespace Props
 def gcdRows1000P : Bool := allRange (fun a => (List.range 1000).all (gcdLcmOK a)) 0 1000
 def gcdDC1000P : Bool := gcdDC 1000
 end Props
+
+namespace Props
+/-- Rows in parallel by halves, each row checked in sequence, for any bound. -/
+def gcdRows (N : Nat) : Bool := allRange (fun a => (List.range N).all (gcdLcmOK a)) 0 N
+end Props

@@ -1,5 +1,5 @@
 name = "leanlb"
-defaultTargets = ["LeanLB", "L4LShims", "MassimultTactic", "Props", "props"]
+defaultTargets = ["LeanLB", "L4LShims", "MassimultTactic", "Props", "Searches", "props", "leanbench"]
 
 [[lean_lib]]
 name = "LeanLB"
@@ -16,3 +16,14 @@ root = "PropsMain"
 
 [[lean_lib]]
 name = "L4LShims"
+
+[[lean_lib]]
+name = "Searches"
+
+[[lean_lib]]
+name = "Bench"
+globs = ["Bench.+"]
+
+[[lean_exe]]
+name = "leanbench"
+root = "BenchMain"
