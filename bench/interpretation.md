@@ -1,77 +1,93 @@
-Of the run `bench_20261217_161607` on the Threadripper (32 cores, 64 threads). "Massimult W" is
-the program as written at W workers, "auto-par" the same through the pass.
+Of the run `bench_20261218` on the Threadripper (32 cores, 64 threads). "Massimult W" is
+the program as written at W workers, "auto-par" the same through the pass. The run before it
+is `bench_20261217_161607`; the README (Benchmark) says what changed between the two.
 
-**1. Against Lean's compiled code.** On one worker Massimult is 64× slower on the properties,
-231× on the scale rows and 57× on the searches (geometric means). With the auto-par pass at 32
-or 64 workers the gap shrinks to 19×, 31× and 5×. Three rows are faster than compiled Lean:
+**1. Against Lean's compiled code.** On one worker Massimult is 38× slower on the properties,
+106× on the scale rows and 49× on the searches (geometric means; 64×, 231× and 57× on 17.12.).
+With workers the gap shrinks to 1.9× on the properties (64, auto-par), 14× on the scale rows
+(32, auto-par) and 4.3× on the searches (64). Four rows are faster than compiled Lean:
 
 | row | Lean compiled ms | Massimult ms |
 |---|---:|---:|
-| gcd·lcm, a, b < 300, list | 10.9 | 2.96 (64 auto-par): 3.7× faster |
-| gcd·lcm, a, b < 1000, row leaves | 127 | 43.6 (64 auto-par): 2.9× faster |
-| 999985999949 is composite | 24.7 | 15.6 (64): 1.6× faster |
+| gcd·lcm, a, b < 1000, row leaves | 129 | 28.7 (64): 4.5× faster |
+| gcd·lcm, a, b < 300, list | 10.9 | 2.90 (64 auto-par): 3.8× faster |
+| gcd·lcm, a, b < 300, halves | 11.8 | 3.40 (64): 3.5× faster |
+| 999985999949 is composite | 25.2 | 14.4 (64): 1.8× faster |
 
 **2. Against Lean's kernel.** With the heartbeat limit off (`maxHeartbeats 0`), the kernel
 finishes every property within the 300 s limit except two:
 
 - the sort, which it cannot reduce;
-- the divisor search, which stops at its recursion limit after 32 s.
+- the divisor search, which stops at its recursion limit.
 
-The kernel takes 120–180 s on Collatz and primes, 13–15 s on Ramsey, and 3.6 s and 7.6 s
+The kernel takes 120–180 s on Collatz and primes, 13–15 s on Ramsey, and 3.6 s and 7.7 s
 on gcd. Massimult is faster on every one of them:
 
-- **one worker:** 221× on Collatz (list), 168× on primes (list), 24× on Ramsey (list), 58× on
+- **one worker:** 538× on Collatz (list), 344× on primes (list), 58× on Ramsey (list), 58× on
   gcd (list);
-- **best column:** 2,390× on Collatz (list) and 5,140× on primes (halves).
+- **best column:** 14,300× on Collatz (halves) and 10,200× on primes (halves).
 
-On the scale rows the factor grows with the size, as on the M3: Collatz 114× at n = 250 and
-201× at n = 4000 on one worker.
+On the scale rows the factor grows with the size: Collatz 269× at n = 250 and 492× at
+n = 4000 on one worker, Ramsey 24× at 256 colourings and 55× at 16,384.
 
-In a first attempt the kernel stopped at its default heartbeat limit on Collatz ("(kernel)
-deterministic timeout"); the timings in this file are with the limit off. The README's
-earlier "> 180 s" (M3) and these times are therefore not the same measurement. Its 123 s
-for gcd by halves against 7.6 s here was not investigated.
+The kernel's times are with the limit off; with its default limit it stops on Collatz
+("(kernel) deterministic timeout"). The README's "> 180 s" (M3) and these times are therefore
+not the same measurement. Its 123 s there for gcd by halves against 7.7 s here was not
+investigated.
 
-**3. Where the workers pay.**
+**3. Where the workers pay.** On every property but the sort, in both forms, and on the two
+larger searches:
 
-- **Auto-par on the list forms:** Collatz from 543 to 50 ms (32 workers, 10.8×), gcd from 63
-  to 3.0 ms (64 workers, 21×).
-- **Searches combined by `max`:** 21× (two squares) and 30× (divisor) at 64 workers; R(3,3) > 5
-  is too small (4.5 ms on one worker).
-- **Primes by halves (combined by `+`):** from 1,047 to 35 ms, 30×.
+| row | 1 worker ms | 64 workers ms | |
+|---|---:|---:|---:|
+| Collatz, list, auto-par | 222 | 8.69 | 26× |
+| Collatz, halves | 225 | 8.56 | 26× |
+| Ramsey, list, auto-par | 228 | 7.19 | 32× |
+| Ramsey, halves | 235 | 7.25 | 32× |
+| primes, list, auto-par | 510 | 18.8 | 27× |
+| primes, halves | 520 | 17.7 | 29× |
+| gcd, list, auto-par | 63.2 | 2.90 | 22× |
+| gcd, halves | 81.9 | 3.40 | 24× |
+| gcd, a, b < 1000, row leaves | 883 | 28.7 | 31× |
+| 999985999949 is composite | 443 | 14.4 | 31× |
+| 1000000009 is a sum of two squares | 118 | 5.43 | 22× |
 
-Beyond 32 workers, onto the SMT siblings, little is gained: on the properties the geometric
-mean is 19.5× slower at 32 auto-par and 19.4× at 64.
+- **A list form needs the pass.** As written it is one fold and runs on one worker at every
+  count (Collatz 223–230 ms). With the pass it is as fast as the halves written by hand and
+  does the same work: Collatz 24.29 M rewrites against 24.35 M.
+- **Up to 32 workers** a doubling nearly halves the time (Collatz 29.9, 16.1 and 9.21 ms at
+  8, 16 and 32).
+- **From 32 to 64,** onto the SMT siblings, 6–17 % are gained.
+- R(3,3) > 5 is too small (4.1 ms on one worker, 1.8 ms at 8).
 
-**4. Where they do not.** The halves combined by `&&` stay nearly flat, although the oracle
-gives them work/span between 6,610 and 42,304:
+On 17.12. the halves combined by `&&` stayed flat (Collatz 556 → 253 ms, Ramsey 562 → 410,
+gcd 109 → 112), and the primes as a list had no parallel form at all (1,037 ms at every
+count).
 
-| row | 1 worker ms | 64 workers ms |
-|---|---:|---:|
-| Collatz, halves | 556 | 253 (2.2×, already at 8 workers) |
-| Ramsey, halves | 562 | 410 |
-| gcd, halves | 109 | 112 |
+**4. Where they do not.**
 
-Their leaves are one property check of about 80 to a few hundred rewrites, too fine a grain
-(README, finding 5). Without the pass, the list forms run sequentially and more workers cost
-time:
+- **The merge sort:** 157 ms on one worker, 155 ms at every count as written, 157–163 ms
+  with the pass. Its work/span is 23.
+- **gcd as a list, as written:** 5× at 8 workers and no more (12.8 ms; 11.8 ms at 64).
+- **lean4lean** (6).
 
-- Collatz from 543 to 810 ms at 8 workers;
-- Ramsey from 553 to 890 ms;
-- the sort from 156 to 176–184 ms.
+A program that stays sequential no longer loses time with workers. On 17.12. Collatz as a
+list went from 543 to 810 ms at 8 workers, Ramsey from 553 to 890, the sort from 156 to
+176–184. Now Collatz takes 223 and 229 ms, Ramsey 231 and 229.
 
-**5. Auto-par runs on Ramsey (list) do not repeat: each run is one of two times.** At every
-count from 8 workers up, a run takes either 53–113 ms (parallel) or 826–1,077 ms, which is
-about the as-written time. The medians therefore jump: 113 ms at 8 workers, 1,039 ms at 32,
-980 ms at 64. The same happens with 16,384 colourings at 8, 16 and 64 workers (40–50 ms or
-236–310 ms). No other row splits like this, though some auto-par cells at many workers spread
-widely (Collatz, list, at 64 workers: 54–89 ms). This is a question for the net machine's
-scheduler and was not investigated here.
+**5. The runs repeat.** On 17.12. each auto-par run of Ramsey (list) at 8 workers and more
+was one of two times, 53–113 ms or 826–1,077 ms. Now its three runs at 64 workers are 7.15,
+7.19 and 7.24 ms, and no cell of the run splits in two.
 
 **6. lean4lean.**
 
-- **Speed:** Massimult runs lean4lean 167× slower than Lean's C++ kernel on one worker.
-  lean4lean compiled natively is 1.32× slower than the C++ kernel.
-- **Workers:** more workers make Massimult 1.4–1.6× slower. Its work/span is only 12–21,
+- **Speed:** Massimult runs lean4lean 164× slower than Lean's C++ kernel on one worker (167×
+  on 17.12.). lean4lean compiled natively is 1.33× slower than the C++ kernel.
+- **Workers:** more workers make Massimult 1.5–1.7× slower. Its work/span is only 8–15,
   since checking is one fold over the declarations.
+- **Its mask is without the known case.** With that step `Nat.add_comm` takes 301 ms
+  instead of 307 on one worker, but 524 instead of 466 at 8, and its work/span falls from
+  14.9 to 4.1. One function carries the fall, the fold over the declarations: the step
+  leaves the result of `addDecl` with one use. Why a result with two uses gives the
+  shorter span was not investigated.
 - **Correctness:** all nine checks give native Lean's answer, both rejections included.

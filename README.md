@@ -62,6 +62,13 @@ reports `b`'s error. The file declares both operators associative and commutativ
 (`; %autopar assoc __LeanRT.andPar unit Bool.true comm`), so the auto-par pass turns
 `List.all` into a tree fold (its rule T4).
 
+A fold over `List.range n` is split by its indices (18.12.2026). A file that holds
+`List.range` says what it is (`; %autopar range List.range`: `List.range n` is the list
+0 .. n-1), and the pass then runs a fold that is called with it -- `List.all`,
+`List.filter`, a `foldl` with a certified operator -- over the index range `[0, n)` by
+halves. A list is built only at a leaf, for a few indices. Without the hint the pass
+builds the whole list first and walks it to halve it, at every level.
+
 One operation is not kept in the work of the other (18.12.2026). `andPar` runs every
 element, and nothing is lost where the property holds. An `orPar` in an element's work
 (Ramsey's `any` over 20 triangles) then evaluates what the short cut would skip, for
@@ -76,7 +83,9 @@ the old form.
 used twice), and Massimult then passed the other branch as a thunk, which no worker can
 take: the halves combined by `&&` ran on one worker. Massimult's compile step
 `known-case` (bit 524288, in the masks used here) writes the constructor for `x` in the
-alternative and substitutes the `let`, so the `case` tests `c` itself.
+alternative and substitutes the `let`, so the `case` tests `c` itself. lean4lean's rows run
+without it: there it gains 2 % on one worker and costs 12 % at 8
+(`bench/interpretation.md`, 6).
 
 ## Using it
 
@@ -135,45 +144,60 @@ Every run is in a transient systemd unit, which records its peak memory and stop
 ```bash
 ./bench.sh                                          # everything
 ./bench.sh --groups props --workers "1 8" --runs 1  # a quick look
-lake exe leanbench report bench/data/bench_20261217_161607.jsonl --html /tmp/b.html --md /tmp/b.md
+lake exe leanbench report bench/data/bench_20261218.jsonl --html /tmp/b.html --md /tmp/b.md
 ```
 
-The run of 17.12.2026 on an AMD Threadripper 9970X (32 cores, 64 threads) is in
+The run of 18.12.2026 on an AMD Threadripper 9970X (32 cores, 64 threads) is in
 [docs/Bench-Results.md](docs/Bench-Results.md), with its interpretation at the end
 (`bench/interpretation.md`). In short:
 
-- **Against Lean's compiled code:** the auto-par columns at 32 or 64 workers are 19× slower
-  on the properties and 5× on the searches. Three rows are faster than compiled Lean: gcd by
-  lists 3.7×, gcd by rows 2.9×, the divisor search 1.6×.
+- **Against Lean's compiled code:** on one worker Massimult is 38× slower on the properties
+  and 49× on the searches; the auto-par columns at 64 workers are 1.9× and 4.3× slower. Four
+  rows are faster than compiled Lean: gcd by rows 4.5×, gcd by lists 3.8×, gcd by halves
+  3.5×, the divisor search 1.8×.
 - **Against Lean's kernel:** with its heartbeat limit off, the kernel finishes the
-  properties in 3.6–180 s. Massimult is 24–221× faster on one worker and up to 5,140×
+  properties in 3.6–180 s. Massimult is 58–538× faster on one worker and up to 14,300×
   faster at its best.
-- **Two open questions for the net machine:** Ramsey's auto-par runs are bimodal at 8
-  workers and more, and the halves combined by `&&` do not scale.
+- **Workers:** every property but the merge sort, as a list or by halves, runs 22–32×
+  faster at 64 workers than at one; so do the two larger searches.
+- **Still sequential:** the merge sort and lean4lean. lean4lean is 164× slower than Lean's
+  C++ kernel on one worker and 1.5–1.7× slower again with workers.
 
-**18.12.2026: the halves scale.** The second question had its cause in the generated code
-(How it works: the tested variable; one operation in the work of the other; `Nat` by the
-plain operation). The Massimult cells measured again on the same machine, as written, ms at
-1 / 8 / 64 workers (`bench/data/base_20261218.jsonl` before, `stageA_20261218.jsonl` after;
-every value equal; `docs/Bench-Results.md` is still the run of 17.12.):
+**What changed since the run of 17.12.2026** (`bench/data/bench_20261217_161607.jsonl`).
+That run left two questions: Ramsey's auto-par runs were one of two times at 8 workers and
+more, and the halves combined by `&&` did not scale. Both are answered, and the list forms
+have a parallel form on every row:
 
-| row | before | after | rewrites before → after |
+- **The generated code** (How it works: the tested variable; one operation in the work of
+  the other; `Nat` by the plain operation; the hint for `List.range`).
+- **Massimult's auto-par pass:** a loop whose nil row finishes its accumulator is split
+  (`List.filterTR.loop` ends in `reverse`), and a fold over `List.range n` runs over the
+  index range.
+- **Massimult's net machine:** a demand walks a chain of lazy duplications once (Ramsey's
+  two times), and a unit is given away without a walk over the giver's stack (a sequential
+  program lost time with workers).
+
+Ms at 1 / 8 / 64 workers, every value equal:
+
+| row | 17.12. | 18.12. | rewrites |
 |---|---:|---:|---:|
-| Collatz, halves | 564 / 246 / 247 | 222 / 28.9 / 8.3 | 39.3 M → 24.3 M |
-| Ramsey, halves | 565 / 411 / 411 | 235 / 29.6 / 7.3 | 22.8 M → 8.7 M |
-| primes, halves | 1 086 / 133 / 34.3 | 519 / 68.1 / 17.5 | 59.2 M → 40.1 M |
-| gcd, halves | 110 / 111 / 111 | 81 / 11.0 / 3.3 | 7.1 M → 6.5 M |
-| gcd, a, b < 1000, row leaves | 911 / 129 / 41.7 | 882 / 115 / 28.5 | 79.1 M → 75.1 M |
-| Collatz, list | 560 / 791 / 790 | 221 / 225 / 221 | 39.1 M → 24.2 M |
-| Collatz, list, auto-par | 570 / 79.9 / 55.8 | 234 / 35.3 / 20.4 | 40.0 M → 25.1 M |
-| Ramsey, list | 556 / 884 / 872 | 230 / 225 / 228 | 22.6 M → 8.6 M |
-| Ramsey, list, auto-par | 576 / 90.9 / 50.8 | 246 / 39.5 / 28.1 | 23.9 M → 10.0 M |
-| primes, list | 1 074 / 1 025 / 1 029 | 505 / 515 / 515 | 59.0 M → 39.6 M |
-| merge sort | 155 / 170 / 170 | 152 / 169 / 169 | 11.7 M → 11.6 M |
+| Collatz, list, auto-par | 555 / 89.1 / 62.0 | 222 / 29.9 / 8.69 | 40.0 M → 24.3 M |
+| Collatz, halves | 556 / 253 / 253 | 225 / 30.2 / 8.56 | 39.3 M → 24.3 M |
+| Ramsey, list, auto-par | 572 / 113 / 980 | 228 / 29.3 / 7.19 | 23.9 M → 8.6 M |
+| Ramsey, halves | 562 / 419 / 410 | 235 / 30.0 / 7.25 | 22.8 M → 8.7 M |
+| primes, list, auto-par | 1 030 / 1 041 / 1 065 | 510 / 67.6 / 18.8 | 59.0 M → 39.7 M |
+| primes, halves | 1 047 / 135 / 35.0 | 520 / 68.0 / 17.7 | 59.2 M → 40.1 M |
+| gcd, list, auto-par | 63.3 / 8.92 / 2.96 | 63.2 / 8.73 / 2.90 | 5.59 M → 5.49 M |
+| gcd, halves | 109 / 113 / 112 | 81.9 / 11.2 / 3.40 | 7.1 M → 6.5 M |
+| gcd, a, b < 1000, row leaves | 925 / 133 / 45.4 | 883 / 117 / 28.7 | 79.1 M → 75.1 M |
+| Collatz, list, as written | 543 / 810 / 807 | 223 / 229 / 229 | 39.1 M → 24.2 M |
+| Ramsey, list, as written | 553 / 890 / 892 | 231 / 229 / 230 | 22.6 M → 8.6 M |
+| merge sort | 156 / 176 / 184 | 157 / 155 / 155 | 11.7 M → 11.6 M |
+| divisor search | 463 / 63.7 / 15.6 | 443 / 59.7 / 14.4 | 20.1 M → 17.1 M |
+| two squares | 164 / 22.2 / 7.78 | 118 / 16.1 / 5.43 | 10.4 M → 8.5 M |
 
-The halves combined by `&&` now run 25–32× faster at 64 workers than at one. A list
-program as written no longer gets slower with workers. Still sequential: `filter` then
-`length` (primes, list) and the merge sort.
+`bench/data/base_20261218.jsonl` and `stageA_20261218.jsonl` hold the Massimult cells before
+and after the change of the generated code alone.
 
 ## Results (14.12.2026)
 
@@ -228,6 +252,11 @@ What it shows:
    pass finds no site in the first. The second has work/span 19 but gains nothing.
    Transport is high where little data moves (primes: 30 M words for 59 M rewrites).
    Not investigated.
+
+**18.12.2026.** Findings 4 to 7 are of that day's translation and machine. The halves
+combined by `&&` scale now (4, 5), `||` in the work of `&&` is sequential again (6), and
+the pass splits `filter` (7). The merge sort is still sequential. The figures are in
+Benchmark above.
 
 ### Against Lean's kernel, at sizes it can finish (14.12.2026)
 

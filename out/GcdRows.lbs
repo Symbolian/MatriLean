@@ -2,6 +2,7 @@
 ; %autopar library __LeanRT
 ; %autopar assoc __LeanRT.andPar unit Bool.true comm
 ; %autopar assoc __LeanRT.orPar unit Bool.false comm
+; %autopar range List.range
 (lambdabase 2
   (module LeanLB)
   (main LeanLB.main)
