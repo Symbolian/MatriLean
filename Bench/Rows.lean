@@ -24,10 +24,11 @@ structure Row where
   /-- The `.lbs` file, from the repository root. -/
   file : String
 
-def maskWritten : Nat := 264192
-def maskAutoPar : Nat := 296960
+/-- Static self-calls, the net unpack, the known case (bits 2048, 262144, 524288). -/
+def maskWritten : Nat := 788480
+def maskAutoPar : Nat := 821248
 /-- lean4lean's programs: the net loader's strictness summary off (bit 131072), as written. -/
-def maskKernel : Nat := 395264
+def maskKernel : Nat := 919552
 
 def b2s (b : Bool) : String := if b then "1" else "0"
 

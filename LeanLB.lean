@@ -19,6 +19,10 @@ The prototype's choices:
     division by 0 is 0).
   * `Array` is Massimult's pure array, a tuple (in place when unique, like Lean's).
   * A `let` used once, not under a lambda, is substituted; the rest stay shared.
+  * `a && b` and `a || b` between self-calls demand both operands at once (`andPar`,
+    `orPar`), but not one operation in the work of the other.
+  * `Nat.sub`, `Nat.div` and `Nat.mod` are the machine operation where a test or a literal
+    excludes their special case.
 -/
 import Lean
 
@@ -483,7 +487,7 @@ partial def casesT (cs : Cases .pure) : M T := do
       | .alt c ps code _ =>
         let b ← codeT code
         if c == ``Nat.zero then z := some b
-        else s := some (substT (fv ps[0]!.fvarId) (rt "natSub" [d, .int 1]) b)
+        else s := some (substT (fv ps[0]!.fvarId) (opApp "subInt" [d, .int 1]) b)
       | _ => pure ()
     let dt ← match dflt? with
       | some c => codeT c
@@ -509,6 +513,74 @@ partial def casesT (cs : Cases .pure) : M T := do
     | none => alts := alts.push (ctorLabel c, p, dt?.getD (opApp "error" [.str "no alternative"]))
   return .case d alts.toList
 end
+
+/-! ## `Nat` by the plain operation
+
+`Nat.sub` stops at 0, and `Nat.div` and `Nat.mod` accept the divisor 0: adapters, each a
+call, a test and a case. Where the code has tested the operands already, or the divisor is a
+positive literal, the pass writes the machine operation. A test's facts hold in its two
+alternatives: `b <= a` from `leInt` and `ltInt`, `1 <= x` where `x == 0` is false (the
+operand of a `Nat.sub` is not negative). -/
+
+structure NatFacts where
+  /-- `x >= k`. -/
+  ge : List (String × Int) := []
+  /-- `(b, a)`: `b <= a`. -/
+  le : List (String × String) := []
+  /-- The tests bound to a variable. -/
+  tests : List (String × T) := []
+
+namespace NatFacts
+
+/-- With `a <= b`, or `a < b`. -/
+def add (f : NatFacts) (strict : Bool) : T → T → NatFacts
+  | .int k, .var x => { f with ge := (x, if strict then k + 1 else k) :: f.ge }
+  | .var y, .var x => { f with le := (y, x) :: f.le }
+  | _, _ => f
+
+/-- The facts in the alternative where the test `s` has the value `holds`. -/
+def learn (f : NatFacts) (s : T) (holds : Bool) : NatFacts :=
+  let s := match s with
+    | .var x => (f.tests.lookup x).getD s
+    | _ => s
+  match s, holds with
+  | .app (.op "eqInt") [.var x, .int 0], false => { f with ge := (x, 1) :: f.ge }
+  | .app (.op "eqInt") [.int 0, .var x], false => { f with ge := (x, 1) :: f.ge }
+  | .app (.op "leInt") [a, b], true => f.add false a b
+  | .app (.op "ltInt") [a, b], true => f.add true a b
+  | .app (.op "leInt") [a, b], false => f.add true b a
+  | .app (.op "ltInt") [a, b], false => f.add false b a
+  | _, _ => f
+
+/-- Whether `b <= a` is known. -/
+def leKnown (f : NatFacts) : T → T → Bool
+  | .int k, .var a => f.ge.any fun (x, n) => x == a && k ≤ n
+  | .var b, .var a => f.le.contains (b, a)
+  | .int k, .int a => k ≤ a
+  | _, _ => false
+
+end NatFacts
+
+partial def natPlain (f : NatFacts) : T → T
+  | .app (.call "__LeanRT.natSub") [a, b] =>
+    let (a, b) := (natPlain f a, natPlain f b)
+    if f.leKnown b a then opApp "subInt" [a, b] else rt "natSub" [a, b]
+  | .app (.call "__LeanRT.natMod") [a, .int k] =>
+    if k > 0 then opApp "remInt" [natPlain f a, .int k] else rt "natMod" [natPlain f a, .int k]
+  | .app (.call "__LeanRT.natDiv") [a, .int k] =>
+    if k > 0 then opApp "quotInt" [natPlain f a, .int k] else rt "natDiv" [natPlain f a, .int k]
+  | .app (.lam [x] k) [v] =>
+    let v := natPlain f v
+    .app (.lam [x] (natPlain { f with tests := (x, v) :: f.tests } k)) [v]
+  -- a test's two alternatives are false and true, by position
+  | .case s [(tf, xf, ef), (tt, xt, et)] =>
+    .case (natPlain f s) [(tf, xf, natPlain (f.learn s false) ef), (tt, xt, natPlain (f.learn s true) et)]
+  | .lam ps b => .lam ps (natPlain f b)
+  | .app g as => .app (natPlain f g) (as.map (natPlain f))
+  | .tuple ts => .tuple (ts.map (natPlain f))
+  | .inj c i fs => .inj c i (fs.map (natPlain f))
+  | .case s alts => .case (natPlain f s) (alts.map fun (t, x, e) => (t, x, natPlain f e))
+  | t => t
 
 /-! ## Parallel `&&` and `||` between self-calls
 
@@ -563,20 +635,174 @@ partial def parAndOr (self : String) (fs kf kt : List String) : T → T
   | .case s alts => .case (parAndOr self fs kf kt s) (alts.map fun (t, x, e) => (t, x, parAndOr self (x :: fs) kf kt e))
   | t => t
 
+/-! ## No speculation where the quantifier changes
+
+`andPar` runs every element: nothing is lost where the property holds, as in a proof by
+evaluation. An `orPar` in the work of an element (a `List.any`) then evaluates what the
+short cut would skip, for every element. So a function with `orPar` that is reached from
+the work of a function with `andPar` -- from its body, or from an argument of a call to
+it -- gets the sequential `case` back, and the reverse. An operation below itself stays
+parallel, and so does one below the other in the same function. -/
+
+structure Pols where
+  all : Bool := false
+  any : Bool := false
+  deriving BEq, Inhabited
+
+namespace Pols
+def union (a b : Pols) : Pols := ⟨a.all || b.all, a.any || b.any⟩
+def inter (a b : Pols) : Pols := ⟨a.all && b.all, a.any && b.any⟩
+def minus (a b : Pols) : Pols := ⟨a.all && !b.all, a.any && !b.any⟩
+def flip (a : Pols) : Pols := ⟨a.any, a.all⟩
+def none (a : Pols) : Bool := !a.all && !a.any
+end Pols
+
+/-- The parallel operations a term uses. -/
+partial def T.pars : T → Pols
+  | .call "__LeanRT.andPar" => { all := true }
+  | .call "__LeanRT.orPar" => { any := true }
+  | .lam _ b => b.pars
+  | .app f as => as.foldl (fun p a => p.union a.pars) f.pars
+  | .tuple ts => ts.foldl (fun p a => p.union a.pars) {}
+  | .inj _ _ fs => fs.foldl (fun p a => p.union a.pars) {}
+  | .case s alts => alts.foldl (fun p (_, _, e) => p.union e.pars) s.pars
+  | _ => {}
+
+/-- The functions a term names. -/
+partial def T.calls : T → List String
+  | .call n => [n]
+  | .lam _ b => b.calls
+  | .app f as => f.calls ++ as.flatMap T.calls
+  | .tuple ts => ts.flatMap T.calls
+  | .inj _ _ fs => fs.flatMap T.calls
+  | .case s alts => s.calls ++ alts.flatMap fun (_, _, e) => e.calls
+  | _ => []
+
+/-- The functions an argument hands over to be called: named bare, applied to fewer
+arguments than they take, or named under a lambda. A variable bound by a `let` stands for
+its value. -/
+partial def T.passed (arity : String → Nat) (env : List (String × List String)) (under : Bool) :
+    T → List String
+  | .call n => [n]
+  | .var x => (env.lookup x).getD []
+  | .lam _ b => b.passed arity env true
+  | .app (.call f) as =>
+    let r := as.flatMap (T.passed arity env under)
+    if under || as.length < arity f then f :: r else r
+  | .app (.var _) as => as.flatMap (T.passed arity env under)
+  | .app f as => f.passed arity env under ++ as.flatMap (T.passed arity env under)
+  | .tuple ts => ts.flatMap (T.passed arity env under)
+  | .inj _ _ fs => fs.flatMap (T.passed arity env under)
+  | .case s alts => s.passed arity env under ++ alts.flatMap fun (_, _, e) => e.passed arity env under
+  | _ => []
+
+/-- For each call of a function, what its arguments hand over: `(callee, functions)`. -/
+partial def T.argCalls (arity : String → Nat) (env : List (String × List String)) :
+    T → List (String × List String)
+  | .app (.lam [x] k) [v] =>
+    v.argCalls arity env ++ k.argCalls arity ((x, v.passed arity env false) :: env)
+  | .app (.call f) as =>
+    (f, as.flatMap (T.passed arity env false)) :: as.flatMap (T.argCalls arity env)
+  | .app f as => f.argCalls arity env ++ as.flatMap (T.argCalls arity env)
+  | .lam _ b => b.argCalls arity env
+  | .tuple ts => ts.flatMap (T.argCalls arity env)
+  | .inj _ _ fs => fs.flatMap (T.argCalls arity env)
+  | .case s alts => s.argCalls arity env ++ alts.flatMap fun (_, _, e) => e.argCalls arity env
+  | _ => []
+
+/-- The least map with `m h ⊇ init h`, and `m h ⊇ m s ∪ add` for every edge `(s, h, add)`. -/
+def polClosure (init : Std.HashMap String Pols) (edges : Array (String × String × Pols)) :
+    Std.HashMap String Pols := Id.run do
+  let mut out : Std.HashMap String (Array String) := {}
+  let mut m := init
+  for (s, h, add) in edges do
+    out := out.alter s fun o => some ((o.getD #[]).push h)
+    unless add.none do m := m.insert h ((m.getD h {}).union add)
+  let mut work : Array String := m.fold (fun w k p => if p.none then w else w.push k) #[]
+  let mut i := 0
+  while i < work.size do
+    let s := work[i]!
+    i := i + 1
+    let ps := m.getD s {}
+    for h in out.getD s #[] do
+      let old := m.getD h {}
+      let new := old.union ps
+      if new != old then
+        m := m.insert h new
+        work := work.push h
+  return m
+
+/-- The operations of each function that lie below the other operation. -/
+def polDrops (funcs : Array (String × T)) : Std.HashMap String Pols := Id.run do
+  let own : Std.HashMap String Pols := funcs.foldl (init := {}) fun m (n, t) =>
+    let p := t.pars
+    if p.none then m else m.insert n p
+  let total : Pols := own.fold (fun a _ p => a.union p) {}
+  unless total.all && total.any do return {}
+  let arities : Std.HashMap String Nat := funcs.foldl (init := {}) fun m (n, t) =>
+    match t with
+    | .lam ps _ => m.insert n ps.length
+    | _ => m
+  let arity := fun f => arities.getD f 0
+  let calls := funcs.map fun (n, t) => (n, t.calls.eraseDups)
+  let args := funcs.flatMap fun (_, t) => (t.argCalls arity []).toArray
+  let below : Array (String × String × Pols) := calls.flatMap fun (f, hs) => hs.toArray.map fun h => (h, f, {})
+  let mut drops : Std.HashMap String Pols := {}
+  let mut seen : Std.HashMap String Pols := {}
+  -- the outer operation stays: a dropped one no longer counts for what it reaches
+  for _ in [0:6] do
+    let kept : Std.HashMap String Pols := own.fold (init := {}) fun m n p => m.insert n (p.minus (drops.getD n {}))
+    let reach := polClosure kept below
+    let ctx := polClosure {} <|
+      (calls.flatMap fun (f, hs) => (hs.filter (· != f)).toArray.map fun h => (f, h, kept.getD f {})) ++
+      args.flatMap fun (p, hs) => hs.toArray.map fun h => (p, h, reach.getD p {})
+    let next : Std.HashMap String Pols := own.fold (init := {}) fun m n p =>
+      let d := p.inter (ctx.getD n {}).flip
+      if d.none then m else m.insert n d
+    let same := next.size == drops.size && next.fold (fun ok n p => ok && drops.getD n {} == p) true
+    seen := next.fold (fun m n p => m.insert n ((m.getD n {}).union p)) seen
+    drops := next
+    if same then return drops
+  return seen
+
+/-- The sequential `case` in place of the operations `d`. -/
+partial def seqPar (d : Pols) : T → T
+  | .app (.call "__LeanRT.andPar") [a, b] =>
+    let (a, b) := (seqPar d a, seqPar d b)
+    if d.all then .case a [("Bool.false", "%%f", .inj "Bool.false" 0 []), ("Bool.true", "%%t", b)]
+    else rt "andPar" [a, b]
+  | .app (.call "__LeanRT.orPar") [a, b] =>
+    let (a, b) := (seqPar d a, seqPar d b)
+    if d.any then .case a [("Bool.false", "%%f", b), ("Bool.true", "%%t", .inj "Bool.true" 1 [])]
+    else rt "orPar" [a, b]
+  | .lam ps b => .lam ps (seqPar d b)
+  | .app f as => .app (seqPar d f) (as.map (seqPar d))
+  | .tuple ts => .tuple (ts.map (seqPar d))
+  | .inj c i fs => .inj c i (fs.map (seqPar d))
+  | .case s alts => .case (seqPar d s) (alts.map fun (t, x, e) => (t, x, seqPar d e))
+  | t => t
+
+def noCrossSpeculation (funcs : Array (String × T)) : Array (String × T) :=
+  let drops := polDrops funcs
+  if drops.isEmpty then funcs
+  else funcs.map fun (n, t) => match drops.get? n with
+    | some d => (n, seqPar d t)
+    | none => (n, t)
+
 def declT (d : Decl .pure) : M T := do
   noteParams d.params
   match d.value with
   | .code c =>
     let b ← codeT c
-    return .lam (d.params.toList.map (fv ·.fvarId)) (parAndOr (nm d.name) [] [] [] b)
+    return .lam (d.params.toList.map (fv ·.fvarId)) (natPlain {} (parAndOr (nm d.name) [] [] [] b))
   | .extern _ =>
     modify fun s => { s with missing := s.missing.push d.name }
     return opApp "error" [.str s!"no LambdaBase definition for the built-in {d.name}"]
 
-/-- Every function reachable from `target`, as `(func ...)` lines; the missing built-ins. -/
+/-- Every function reachable from `target`, with its name; the missing built-ins. -/
 def translate (target : Name) (checked := false) (repl : NameMap Name := {}) :
-    CoreM (Array String × Array Name × Nat) := do
-  let act : M (Array String) := do
+    CoreM (Array (String × T) × Array Name × Nat) := do
+  let act : M (Array (String × T)) := do
     need target
     let mut out := #[]
     let mut i := 0
@@ -584,20 +810,24 @@ def translate (target : Name) (checked := false) (repl : NameMap Name := {}) :
       let n := (← get).queue[i]!
       i := i + 1
       match ← getMonoDecl? n with
-      | some d => out := out.push s!"  (func {atom (nm n)} {(← declT d).render})"
+      | some d => out := out.push (nm n, ← declT d)
       | none =>
         modify fun s => { s with missing := s.missing.push n }
-        out := out.push s!"  (func {atom (nm n)} {(opApp "error" [.str s!"no compiled code for {n}"]).render})"
+        out := out.push (nm n, opApp "error" [.str s!"no compiled code for {n}"])
     return out
   let (funcs, st) ← act.run { checked, repl }
   return (funcs, st.missing, st.queue.size)
 
-/-- The program: an entry `LeanLB.main` that evaluates `target` (a `Bool` becomes 0 or 1). -/
-def program (target : Name) (checked := false) (repl : NameMap Name := {}) :
+/-- The program: an entry `LeanLB.main` that evaluates `target` (a `Bool` becomes 0 or 1).
+`speculate` keeps `orPar` below `andPar`, and the reverse. -/
+def program (target : Name) (checked := false) (repl : NameMap Name := {})
+    (speculate := false) :
     CoreM (String × Array Name × Nat) := do
   let some d ← getMonoDecl? target | throwError "{target} has no compiled code (is it noncomputable?)"
   unless d.params.isEmpty do throwError "{target} takes parameters: export a constant"
   let (funcs, missing, n) ← translate target checked repl
+  let funcs := if speculate then funcs else noCrossSpeculation funcs
+  let funcs := funcs.map fun (f, t) => s!"  (func {atom f} {t.render})"
   let body := if d.type.isConstOf ``Bool then
       boolCase (.call (nm target)) (.int 0) (.int 1)
     else .call (nm target)
@@ -611,10 +841,11 @@ def program (target : Name) (checked := false) (repl : NameMap Name := {}) :
      s!"  (func LeanLB.main {body.render})"] ++ funcs.toList ++ rtFuncs ++ [")"]
   return (src ++ "\n", missing, n)
 
-/-- `#lbs_export c "File.lbs"` writes the program that evaluates the constant `c`. -/
-elab "#lbs_export " id:ident path:str : command => do
+/-- `#lbs_export c "File.lbs"` writes the program that evaluates the constant `c`; with
+`speculate` after the file, `orPar` stays below `andPar`, and the reverse. -/
+elab "#lbs_export " id:ident path:str spec:(&" speculate")? : command => do
   let n ← Elab.Command.liftCoreM <| Elab.realizeGlobalConstNoOverloadWithInfo id
-  let (src, missing, count) ← Elab.Command.liftCoreM <| program n
+  let (src, missing, count) ← Elab.Command.liftCoreM <| program n (speculate := spec.isSome)
   IO.FS.writeFile path.getString src
   let miss := if missing.isEmpty then "" else s!"; missing: {missing.toList}"
   logInfo m!"wrote {path.getString}: {count} functions{miss}"

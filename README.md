@@ -18,7 +18,7 @@ Lean source
   │  #lbs_export c "File.lbs"      LeanLB.lean: everything reachable from c
   ▼
 File.lbs                           LambdaBase, format 2, entry LeanLB.main
-  │  LambdaMachine -n Matrima --optimize 264192 File.lbs
+  │  LambdaMachine -n Matrima --optimize 788480 File.lbs
   ▼
 the value of c (a Bool prints as 0 or 1)
 ```
@@ -38,7 +38,8 @@ the backend never sees them.
 | `proj T i x` | a one-alternative `case` and `(sel i+1)` |
 | call of a definition | `(call f)` with its arguments; erased ones are `(tuple)` |
 | `extern` built-in | an operation `(op …)` or an adapter in `__LeanRT` (`LeanLB.prim`) |
-| `Nat` literal, `cases` on `Nat` | a machine integer; zero/succ by `eqInt` and `natSub` |
+| `Nat` literal, `cases` on `Nat` | a machine integer; zero/succ by `eqInt` and `subInt` |
+| `Nat.sub`, `Nat.div`, `Nat.mod` | the adapters `natSub`, `natDiv`, `natMod`; the operation itself (`subInt`, `quotInt`, `remInt`) where an enclosing test gives `b ≤ a` (or `x ≠ 0` for `x - 1`), or the divisor is a positive literal |
 | `Array` | Massimult's pure array, a tuple (written in place when unique, as Lean's is) |
 
 `List.cons` and `List.nil` are written `List.Cons` and `List.Nil`, so the auto-par pass
@@ -61,6 +62,22 @@ reports `b`'s error. The file declares both operators associative and commutativ
 (`; %autopar assoc __LeanRT.andPar unit Bool.true comm`), so the auto-par pass turns
 `List.all` into a tree fold (its rule T4).
 
+One operation is not kept in the work of the other (18.12.2026). `andPar` runs every
+element, and nothing is lost where the property holds. An `orPar` in an element's work
+(Ramsey's `any` over 20 triangles) then evaluates what the short cut would skip, for
+every element: 22.6 M rewrites where 9.7 M do. So a function with `orPar` that is reached
+from a function with `andPar` -- from its body, or through a function handed to it as an
+argument -- gets the sequential `case` back, and the reverse. The same operation below
+itself stays parallel (gcd: `all` in `all`). `#lbs_export c "File.lbs" speculate` keeps
+the old form.
+
+**The tested variable.** Lean writes `a && b`, `a || b` and `if c then true else e` as
+`let x := c; cases x | false => x | true => b`. The translator keeps that `let` (`x` is
+used twice), and Massimult then passed the other branch as a thunk, which no worker can
+take: the halves combined by `&&` ran on one worker. Massimult's compile step
+`known-case` (bit 524288, in the masks used here) writes the constructor for `x` in the
+alternative and substitutes the `let`, so the `case` tests `c` itself.
+
 ## Using it
 
 Running a program needs a built Massimult checkout, named by `$MASSIMULT_ROOT` (default:
@@ -72,7 +89,7 @@ lake build                                   # LeanLB, Props, and the timing exe
 lake env lean examples/First.lean            # four small programs, out/*.lbs
 lake env lean examples/ExportProps.lean      # the nine properties, out/*.lbs (kept here)
 SPAN=1 ./run.sh out/CollatzDC.lbs            # Massimult: value, rewrites, work/span, 1/4/8 workers
-MASK=296960 ./run.sh out/CollatzList.lbs     # the same with the auto-par pass
+MASK=821248 ./run.sh out/CollatzList.lbs     # the same with the auto-par pass
 ./.lake/build/bin/props                      # Lean's compiled code (what native_decide runs)
 ./kernel.sh                                  # Lean's kernel: decide +kernel
 ./scale.sh                                   # kernel, Massimult and compiled Lean at growing sizes
@@ -133,6 +150,30 @@ The run of 17.12.2026 on an AMD Threadripper 9970X (32 cores, 64 threads) is in
   faster at its best.
 - **Two open questions for the net machine:** Ramsey's auto-par runs are bimodal at 8
   workers and more, and the halves combined by `&&` do not scale.
+
+**18.12.2026: the halves scale.** The second question had its cause in the generated code
+(How it works: the tested variable; one operation in the work of the other; `Nat` by the
+plain operation). The Massimult cells measured again on the same machine, as written, ms at
+1 / 8 / 64 workers (`bench/data/base_20261218.jsonl` before, `stageA_20261218.jsonl` after;
+every value equal; `docs/Bench-Results.md` is still the run of 17.12.):
+
+| row | before | after | rewrites before → after |
+|---|---:|---:|---:|
+| Collatz, halves | 564 / 246 / 247 | 222 / 28.9 / 8.3 | 39.3 M → 24.3 M |
+| Ramsey, halves | 565 / 411 / 411 | 235 / 29.6 / 7.3 | 22.8 M → 8.7 M |
+| primes, halves | 1 086 / 133 / 34.3 | 519 / 68.1 / 17.5 | 59.2 M → 40.1 M |
+| gcd, halves | 110 / 111 / 111 | 81 / 11.0 / 3.3 | 7.1 M → 6.5 M |
+| gcd, a, b < 1000, row leaves | 911 / 129 / 41.7 | 882 / 115 / 28.5 | 79.1 M → 75.1 M |
+| Collatz, list | 560 / 791 / 790 | 221 / 225 / 221 | 39.1 M → 24.2 M |
+| Collatz, list, auto-par | 570 / 79.9 / 55.8 | 234 / 35.3 / 20.4 | 40.0 M → 25.1 M |
+| Ramsey, list | 556 / 884 / 872 | 230 / 225 / 228 | 22.6 M → 8.6 M |
+| Ramsey, list, auto-par | 576 / 90.9 / 50.8 | 246 / 39.5 / 28.1 | 23.9 M → 10.0 M |
+| primes, list | 1 074 / 1 025 / 1 029 | 505 / 515 / 515 | 59.0 M → 39.6 M |
+| merge sort | 155 / 170 / 170 | 152 / 169 / 169 | 11.7 M → 11.6 M |
+
+The halves combined by `&&` now run 25–32× faster at 64 workers than at one. A list
+program as written no longer gets slower with workers. Still sequential: `filter` then
+`length` (primes, list) and the merge sort.
 
 ## Results (14.12.2026)
 

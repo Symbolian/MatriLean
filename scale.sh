@@ -43,7 +43,7 @@ EOF
 }
 
 massimult() { # file -> "1w 8w" in ms, auto-par, best of 3
-  MASK=296960 THREADS="1 8" REPS=3 ./run.sh "$1" | tail -1 | awk -F'|' '{print $6"|"$7}'
+  MASK=821248 THREADS="1 8" REPS=3 ./run.sh "$1" | tail -1 | awk -F'|' '{print $6"|"$7}'
 }
 
 native() { ./.lake/build/bin/props "$1" "$2" | awk '{print $3}'; }
