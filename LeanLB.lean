@@ -518,9 +518,11 @@ end
 
 `Nat.sub` stops at 0, and `Nat.div` and `Nat.mod` accept the divisor 0: adapters, each a
 call, a test and a case. Where the code has tested the operands already, or the divisor is a
-positive literal, the pass writes the machine operation. A test's facts hold in its two
+positive literal or a parameter that every call fills with a positive number, the pass writes
+the machine operation, for a power of two the bit operation. A test's facts hold in its two
 alternatives: `b <= a` from `leInt` and `ltInt`, `1 <= x` where `x == 0` is false (the
-operand of a `Nat.sub` is not negative). -/
+operand of a `Nat.sub` is not negative). Where the adapter must stay and its operands are
+variables or literals, its test and case are written in place of the call. -/
 
 structure NatFacts where
   /-- `x >= k`. -/
@@ -559,28 +561,111 @@ def leKnown (f : NatFacts) : T → T → Bool
   | .int k, .int a => k ≤ a
   | _, _ => false
 
+/-- A lower bound of a `Nat` term: a literal, a variable the facts bound, a sum, a product. -/
+partial def lower (f : NatFacts) : T → Int
+  | .int k => k
+  | .var x => f.ge.foldl (fun m (y, n) => if y == x then max m n else m) 0
+  | .app (.op "plusInt") [a, b] => f.lower a + f.lower b
+  | .app (.call "__LeanRT.natAddC") [a, b] => f.lower a + f.lower b
+  | .app (.op "mulInt") [a, b] => f.lower a * f.lower b
+  | .app (.call "__LeanRT.natMulC") [a, b] => f.lower a * f.lower b
+  | _ => 0
+
 end NatFacts
 
-partial def natPlain (f : NatFacts) : T → T
-  | .app (.call "__LeanRT.natSub") [a, b] =>
-    let (a, b) := (natPlain f a, natPlain f b)
-    if f.leKnown b a then opApp "subInt" [a, b] else rt "natSub" [a, b]
-  | .app (.call "__LeanRT.natMod") [a, .int k] =>
-    if k > 0 then opApp "remInt" [natPlain f a, .int k] else rt "natMod" [natPlain f a, .int k]
-  | .app (.call "__LeanRT.natDiv") [a, .int k] =>
-    if k > 0 then opApp "quotInt" [natPlain f a, .int k] else rt "natDiv" [natPlain f a, .int k]
-  | .app (.lam [x] k) [v] =>
-    let v := natPlain f v
-    .app (.lam [x] (natPlain { f with tests := (x, v) :: f.tests } k)) [v]
+/-- What the pass sees of the functions: each call with its arguments' lower bounds, and the
+functions that stand elsewhere than at the head of a call. -/
+structure NatSites where
+  calls : Array (String × List Int) := #[]
+  escapes : Array String := #[]
+
+/-- A variable or a literal: written twice, nothing is computed twice. -/
+def T.isOperand : T → Bool
+  | .var _ | .int _ => true
+  | _ => false
+
+/-- The adapter's body in place of its call, where the operands are at hand. -/
+def natInline (op : String) (a b : T) : T :=
+  if !(a.isOperand && b.isOperand) then rt op [a, b]
+  else match op with
+    | "natSub" => boolCase (opApp "leInt" [b, a]) (.int 0) (opApp "subInt" [a, b])
+    | "natMod" => boolCase (opApp "eqInt" [b, .int 0]) (opApp "remInt" [a, b]) a
+    | "natDiv" => boolCase (opApp "eqInt" [b, .int 0]) (opApp "quotInt" [a, b]) (.int 0)
+    | _ => rt op [a, b]
+
+partial def natPlain (f : NatFacts) : T → StateM NatSites T
+  | .app (.call "__LeanRT.natSub") [a, b] => do
+    let (a, b) := (← natPlain f a, ← natPlain f b)
+    return if f.leKnown b a then opApp "subInt" [a, b] else natInline "natSub" a b
+  | .app (.call "__LeanRT.natMod") [a, d] => do
+    let (a, d) := (← natPlain f a, ← natPlain f d)
+    return match d with
+      -- a power of two: the low bits
+      | .int k => if k > 0 && k.toNat &&& (k.toNat - 1) == 0 then opApp "andInt" [a, .int (k - 1)]
+                  else if k > 0 then opApp "remInt" [a, d] else rt "natMod" [a, d]
+      | _ => if f.lower d ≥ 1 then opApp "remInt" [a, d] else natInline "natMod" a d
+  | .app (.call "__LeanRT.natDiv") [a, d] => do
+    let (a, d) := (← natPlain f a, ← natPlain f d)
+    return match d with
+      | .int k => if k > 0 && k.toNat &&& (k.toNat - 1) == 0 then opApp "shiftRInt" [a, .int k.toNat.log2]
+                  else if k > 0 then opApp "quotInt" [a, d] else rt "natDiv" [a, d]
+      | _ => if f.lower d ≥ 1 then opApp "quotInt" [a, d] else natInline "natDiv" a d
+  | .app (.call g) as => do
+    let as ← as.mapM (natPlain f)
+    modify fun s => { s with calls := s.calls.push (g, as.map f.lower) }
+    return .app (.call g) as
+  | .call g => do
+    modify fun s => { s with escapes := s.escapes.push g }
+    return .call g
+  | .app (.lam [x] k) [v] => do
+    let v ← natPlain f v
+    return .app (.lam [x] (← natPlain { f with tests := (x, v) :: f.tests } k)) [v]
   -- a test's two alternatives are false and true, by position
-  | .case s [(tf, xf, ef), (tt, xt, et)] =>
-    .case (natPlain f s) [(tf, xf, natPlain (f.learn s false) ef), (tt, xt, natPlain (f.learn s true) et)]
-  | .lam ps b => .lam ps (natPlain f b)
-  | .app g as => .app (natPlain f g) (as.map (natPlain f))
-  | .tuple ts => .tuple (ts.map (natPlain f))
-  | .inj c i fs => .inj c i (fs.map (natPlain f))
-  | .case s alts => .case (natPlain f s) (alts.map fun (t, x, e) => (t, x, natPlain f e))
-  | t => t
+  | .case s [(tf, xf, ef), (tt, xt, et)] => do
+    return .case (← natPlain f s)
+      [(tf, xf, ← natPlain (f.learn s false) ef), (tt, xt, ← natPlain (f.learn s true) et)]
+  | .lam ps b => return .lam ps (← natPlain f b)
+  | .app g as => return .app (← natPlain f g) (← as.mapM (natPlain f))
+  | .tuple ts => return .tuple (← ts.mapM (natPlain f))
+  | .inj c i fs => return .inj c i (← fs.mapM (natPlain f))
+  | .case s alts => return .case (← natPlain f s) (← alts.mapM fun (t, x, e) => return (t, x, ← natPlain f e))
+  | t => return t
+
+/-- The pass over every function. A parameter's lower bound is the least over the calls of
+its function, each argument bounded under the facts of its place; a function that stands
+elsewhere than at the head of a call with all its arguments has none. Every round's bounds
+hold (the first assumes nothing), so the rounds need not reach a fixed point: with them
+`n % d` in a loop that starts at `d = 2` and goes on with `d + 1` is the machine's. -/
+def natPlainAll (funcs : Array (String × T)) : Array (String × T) := Id.run do
+  let arity : Std.HashMap String Nat := funcs.foldl (init := {}) fun m (n, t) =>
+    m.insert n (match t with | .lam ps _ => ps.length | _ => 0)
+  let mut bounds : Std.HashMap String (List Int) := {}
+  let mut out := funcs
+  for _ in [0:4] do
+    let mut sites : NatSites := {}
+    let mut res := #[]
+    for (n, t) in funcs do
+      match t with
+      | .lam ps b =>
+        let ge := ((bounds.get? n).map fun bs => (ps.zip bs).filter (·.2 ≥ 1)).getD []
+        let (b, s) := (natPlain { ge } b).run sites
+        sites := s
+        res := res.push (n, T.lam ps b)
+      | t =>
+        let (t, s) := (natPlain {} t).run sites
+        sites := s
+        res := res.push (n, t)
+    out := res
+    let mut next : Std.HashMap String (List Int) := {}
+    let mut loose : Std.HashSet String := sites.escapes.foldl (·.insert ·) {}
+    for (g, lbs) in sites.calls do
+      if let some k := arity.get? g then
+        if lbs.length < k then loose := loose.insert g
+        else next := next.insert g (match next.get? g with
+          | some old => List.zipWith min old (lbs.take k)
+          | none => lbs.take k)
+    bounds := loose.fold (fun m g => m.erase g) next
+  return out
 
 /-! ## Parallel `&&` and `||` between self-calls
 
@@ -794,7 +879,7 @@ def declT (d : Decl .pure) : M T := do
   match d.value with
   | .code c =>
     let b ← codeT c
-    return .lam (d.params.toList.map (fv ·.fvarId)) (natPlain {} (parAndOr (nm d.name) [] [] [] b))
+    return .lam (d.params.toList.map (fv ·.fvarId)) (parAndOr (nm d.name) [] [] [] b)
   | .extern _ =>
     modify fun s => { s with missing := s.missing.push d.name }
     return opApp "error" [.str s!"no LambdaBase definition for the built-in {d.name}"]
@@ -826,6 +911,7 @@ def program (target : Name) (checked := false) (repl : NameMap Name := {})
   let some d ← getMonoDecl? target | throwError "{target} has no compiled code (is it noncomputable?)"
   unless d.params.isEmpty do throwError "{target} takes parameters: export a constant"
   let (funcs, missing, n) ← translate target checked repl
+  let funcs := natPlainAll funcs
   -- `List.range n` is 0 .. n-1: the pass splits a fold over it by its indices
   let hints := if funcs.any (·.1 == "List.range") then ["; %autopar range List.range"] else []
   let funcs := if speculate then funcs else noCrossSpeculation funcs

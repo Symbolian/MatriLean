@@ -24,12 +24,13 @@ structure Row where
   /-- The `.lbs` file, from the repository root. -/
   file : String
 
-/-- Static self-calls, the net unpack, the known case (bits 2048, 262144, 524288). -/
-def maskWritten : Nat := 788480
-def maskAutoPar : Nat := 821248
-/-- lean4lean's programs: the net loader's strictness summary off (bit 131072), as written, and
-without the known case, which does not pay on them (README, Benchmark). -/
-def maskKernel : Nat := 395264
+/-- Static self-calls, the net unpack, the known case, the lets that remain as functions
+(bits 2048, 262144, 524288, 1048576). -/
+def maskWritten : Nat := 1837056
+/-- The same with the auto-par pass (bit 32768). -/
+def maskAutoPar : Nat := 1869824
+/-- lean4lean's programs, as written: the same mask since 19.12.2026 (README, Benchmark). -/
+def maskKernel : Nat := maskWritten
 
 def b2s (b : Bool) : String := if b then "1" else "0"
 
@@ -91,7 +92,16 @@ def kernelRows : List Row := [
   kernelCheck "L4LAddComm" "Nat.add_comm" "1" (some "Nat.add_comm"),
   kernelCheck "L4LLengthAppend" "List.length_append" "1" (some "List.length_append"),
   kernelCheck "L4LAppendAssoc" "List.append_assoc" "1" (some "List.append_assoc"),
-  kernelCheck "L4LZeroAddByRfl" "Nat.zero_add with rfl as proof (must fail)" "0" (some "zero_add_rfl") ]
+  kernelCheck "L4LZeroAddByRfl" "Nat.zero_add with rfl as proof (must fail)" "0" (some "zero_add_rfl"),
+  kernelCheck "L4LParAddZero" "Nat.add_zero, each declaration for itself" "1" (some "Nat.add_zero"),
+  kernelCheck "L4LParZeroAdd" "Nat.zero_add, each declaration for itself" "1" (some "Nat.zero_add"),
+  kernelCheck "L4LParAddComm" "Nat.add_comm, each declaration for itself" "1" (some "Nat.add_comm"),
+  kernelCheck "L4LParLengthAppend" "List.length_append, each declaration for itself" "1"
+    (some "List.length_append"),
+  kernelCheck "L4LParAppendAssoc" "List.append_assoc, each declaration for itself" "1"
+    (some "List.append_assoc"),
+  kernelCheck "L4LParZeroAddByRfl" "Nat.zero_add with rfl as proof, each for itself (must fail)" "0"
+    (some "zero_add_rfl") ]
 
 def allRows : List Row := propRows ++ scaleRows ++ searchRows ++ kernelRows
 
@@ -110,7 +120,7 @@ def groups : List Group := [
   { id := "search", title := "Searches (the tactic massimult_use)", baseline := "lean-compiled",
     caption := "The searches of examples/TacticB.lean (Searches.lean): the largest witness in a range, by halves combined with max, leaves of 256 numbers scanned in sequence. The kernel column decides the bounded ∃ alone (decide +kernel), searching as it checks." },
   { id := "kernel", title := "A kernel written in Lean (lean4lean), run on the net", baseline := "lean-cpp-kernel",
-    caption := "lean4lean (the Lean 4 kernel written in Lean) checks a theorem with every declaration it depends on from an empty environment: 861 functions translated whole. The probes are hand-written declarations; the last row must be rejected (value 0). Massimult runs with the strictness summary off (mask 395264), and as written only: checking is one sequential fold." } ]
+    caption := "lean4lean (the Lean 4 kernel written in Lean) checks a theorem with every declaration it depends on from an empty environment: 861 functions translated whole. The probes are hand-written declarations; a row that must fail has the value 0. Massimult runs them as written only. As lean4lean is written, checking is one sequential fold. The rows \"each declaration for itself\" (examples/L4LReal.lean) add the declarations without their checks first, then check each one in its own environment, by halves: no check waits for another." } ]
 
 def findRow (id : String) : Option Row := allRows.find? (·.id == id)
 

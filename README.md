@@ -18,7 +18,7 @@ Lean source
   │  #lbs_export c "File.lbs"      LeanLB.lean: everything reachable from c
   ▼
 File.lbs                           LambdaBase, format 2, entry LeanLB.main
-  │  LambdaMachine -n Matrima --optimize 788480 File.lbs
+  │  LambdaMachine -n Matrima --optimize 1837056 File.lbs
   ▼
 the value of c (a Bool prints as 0 or 1)
 ```
@@ -39,7 +39,7 @@ the backend never sees them.
 | call of a definition | `(call f)` with its arguments; erased ones are `(tuple)` |
 | `extern` built-in | an operation `(op …)` or an adapter in `__LeanRT` (`LeanLB.prim`) |
 | `Nat` literal, `cases` on `Nat` | a machine integer; zero/succ by `eqInt` and `subInt` |
-| `Nat.sub`, `Nat.div`, `Nat.mod` | the adapters `natSub`, `natDiv`, `natMod`; the operation itself (`subInt`, `quotInt`, `remInt`) where an enclosing test gives `b ≤ a` (or `x ≠ 0` for `x - 1`), or the divisor is a positive literal |
+| `Nat.sub`, `Nat.div`, `Nat.mod` | the operation itself (`subInt`, `quotInt`, `remInt`) where an enclosing test gives `b ≤ a` (or `x ≠ 0` for `x - 1`), or the divisor is positive: a literal, or a parameter that every call fills with a positive number; a shift or a mask for a power of two; else the adapter's test and `case` in place of the call where the operands are variables or literals, and the adapters `natSub`, `natDiv`, `natMod` for the rest |
 | `Array` | Massimult's pure array, a tuple (written in place when unique, as Lean's is) |
 
 `List.cons` and `List.nil` are written `List.Cons` and `List.Nil`, so the auto-par pass
@@ -83,9 +83,20 @@ the old form.
 used twice), and Massimult then passed the other branch as a thunk, which no worker can
 take: the halves combined by `&&` ran on one worker. Massimult's compile step
 `known-case` (bit 524288, in the masks used here) writes the constructor for `x` in the
-alternative and substitutes the `let`, so the `case` tests `c` itself. lean4lean's rows run
-without it: there it gains 2 % on one worker and costs 12 % at 8
-(`bench/interpretation.md`, 6).
+alternative and substitutes the `let`, so the `case` tests `c` itself.
+
+**A `let` over a `case`** (19.12.2026). Lean's code binds every intermediate value with a
+`let`, and a join point is a local function. Massimult compiles a `let` by abstracting its
+variable from the body, and it passes every part of the body that does not use the
+variable as an argument: each alternative of a `case` below the `let` becomes a closure,
+built at every call, and all but one are thrown away. In lean4lean's kernel 80 % of the
+thunks were never evaluated. Two things in Massimult's compiler remove this, both in the
+masks used here. The step `known-case` now also writes a `let` where its variable is
+used (into the alternatives that use it), a join point at its jumps, and a function that
+is one arithmetic term at its calls. The step `let-lift` (bit 1048576) makes each `let`
+that remains a function of the program over its free variables, whose alternatives are
+its own. With both, Massimult's strictness summary also finishes on lean4lean's 860
+functions (it did not before), so every row runs with one mask.
 
 ## Using it
 
@@ -98,7 +109,7 @@ lake build                                   # LeanLB, Props, and the timing exe
 lake env lean examples/First.lean            # four small programs, out/*.lbs
 lake env lean examples/ExportProps.lean      # the nine properties, out/*.lbs (kept here)
 SPAN=1 ./run.sh out/CollatzDC.lbs            # Massimult: value, rewrites, work/span, 1/4/8 workers
-MASK=821248 ./run.sh out/CollatzList.lbs     # the same with the auto-par pass
+MASK=1869824 ./run.sh out/CollatzList.lbs    # the same with the auto-par pass
 ./.lake/build/bin/props                      # Lean's compiled code (what native_decide runs)
 ./kernel.sh                                  # Lean's kernel: decide +kernel
 ./scale.sh                                   # kernel, Massimult and compiled Lean at growing sizes
@@ -117,7 +128,8 @@ cross-system benchmark (there: `make cross-results`), and writes the document
 - **Properties:** the nine of `Props.lean` and the gcd row leaves.
 - **Scale:** Collatz and Ramsey at the sizes the kernel can finish.
 - **Searches:** the three searches of `massimult_use`, from `Searches.lean`.
-- **lean4lean:** its nine checks, run only when `vendor/lean4lean` is built (C2 below).
+- **lean4lean:** its nine checks as it is written and six with each declaration checked for
+  itself, run only when `vendor/lean4lean` is built (C2 below).
 
 The systems:
 
@@ -144,26 +156,61 @@ Every run is in a transient systemd unit, which records its peak memory and stop
 ```bash
 ./bench.sh                                          # everything
 ./bench.sh --groups props --workers "1 8" --runs 1  # a quick look
-lake exe leanbench report bench/data/bench_20261218.jsonl --html /tmp/b.html --md /tmp/b.md
+lake exe leanbench report bench/data/bench_20261219.jsonl --html /tmp/b.html --md /tmp/b.md
 ```
 
-The run of 18.12.2026 on an AMD Threadripper 9970X (32 cores, 64 threads) is in
+The run of 19.12.2026 on an AMD Threadripper 9970X (32 cores, 64 threads) is in
 [docs/Bench-Results.md](docs/Bench-Results.md), with its interpretation at the end
 (`bench/interpretation.md`). In short:
 
-- **Against Lean's compiled code:** on one worker Massimult is 38× slower on the properties
-  and 49× on the searches; the auto-par columns at 64 workers are 1.9× and 4.3× slower. Four
-  rows are faster than compiled Lean: gcd by rows 4.5×, gcd by lists 3.8×, gcd by halves
-  3.5×, the divisor search 1.8×.
+- **Against Lean's compiled code:** on one worker Massimult is 30× slower on the properties
+  and 35× on the searches; the auto-par columns at 64 workers are 1.6× and 3.4× slower. Four
+  rows are faster than compiled Lean: gcd by rows 4.5×, gcd by halves 3.6×, gcd by lists
+  3.6×, the divisor search 3.2×.
 - **Against Lean's kernel:** with its heartbeat limit off, the kernel finishes the
-  properties in 3.6–180 s. Massimult is 58–538× faster on one worker and up to 14,300×
+  properties in 3.6–180 s. Massimult is 58–609× faster on one worker and up to 17,100×
   faster at its best.
-- **Workers:** every property but the merge sort, as a list or by halves, runs 22–32×
+- **Workers:** every property but the merge sort, as a list or by halves, runs 21–31×
   faster at 64 workers than at one; so do the two larger searches.
-- **Still sequential:** the merge sort and lean4lean. lean4lean is 164× slower than Lean's
-  C++ kernel on one worker and 1.5–1.7× slower again with workers.
+- **lean4lean:** 50× slower than Lean's C++ kernel on one worker (164× on 18.12.). As it is
+  written it stays sequential and loses 6–33 % with workers. With each declaration checked
+  for itself it runs 1.4–2.1× faster at 8 workers than at one.
+- **Still sequential:** the merge sort.
 
-**What changed since the run of 17.12.2026** (`bench/data/bench_20261217_161607.jsonl`).
+**What changed since the run of 18.12.2026** (`bench/data/bench_20261218.jsonl`). That run
+left the one-worker speed and lean4lean:
+
+- **Massimult's compiler** (How it works: a `let` over a `case`): the step `known-case`
+  writes a `let` and a join point where they are used, and the step `let-lift` makes a `let`
+  that remains a function of the program. The strictness summary now finishes on lean4lean's
+  1,900 functions, so lean4lean runs with the mask of the other rows.
+- **The generated code:** `Nat` division and remainder by the plain operation where the
+  divisor is known to be positive.
+- **lean4lean's checker** (C2): a second form that checks each declaration for itself.
+
+Ms at 1 / 8 / 64 workers, every value equal:
+
+| row | 18.12. | 19.12. | rewrites |
+|---|---:|---:|---:|
+| Collatz, list, auto-par | 222 / 29.9 / 8.69 | 199 / 26.7 / 7.62 | 24.3 M → 19.4 M |
+| Collatz, halves | 225 / 30.2 / 8.56 | 200 / 26.7 / 7.12 | 24.3 M → 19.5 M |
+| Ramsey, list, auto-par | 228 / 29.3 / 7.19 | 91.4 / 12.3 / 3.58 | 8.6 M → 6.6 M |
+| Ramsey, halves | 235 / 30.0 / 7.25 | 96.7 / 12.7 / 3.44 | 8.7 M → 6.8 M |
+| primes, list, auto-par | 510 / 67.6 / 18.8 | 429 / 57.8 / 16.8 | 39.7 M → 31.5 M |
+| primes, halves | 520 / 68.0 / 17.7 | 447 / 58.3 / 15.2 | 40.1 M → 32.0 M |
+| gcd, list, auto-par | 63.2 / 8.73 / 2.90 | 64.0 / 8.87 / 3.00 | 5.49 M → 5.49 M |
+| gcd, halves | 81.9 / 11.2 / 3.40 | 81.1 / 10.9 / 3.29 | 6.47 M → 6.56 M |
+| gcd, a, b < 1000, row leaves | 883 / 117 / 28.7 | 861 / 113 / 28.2 | 75.1 M → 75.1 M |
+| merge sort | 157 / 155 / 155 | 155 / 154 / 155 | 11.6 M → 11.6 M |
+| divisor search | 443 / 59.7 / 14.4 | 203 / 27.6 / 7.62 | 17.1 M → 14.1 M |
+| two squares | 118 / 16.1 / 5.43 | 103 / 14.2 / 4.94 | 8.5 M → 7.8 M |
+| lean4lean, `Nat.add_comm` | 307 / 466 / 473 | 91.4 / 100 / 107 | 5.17 M → 3.33 M |
+| the same, each declaration for itself | – | 96.0 / 46.2 / 56.2 | 3.63 M |
+| lean4lean, `List.length_append` | 444 / 747 / 768 | 137 / 148 / 156 | 7.56 M → 4.92 M |
+| the same, each declaration for itself | – | 144 / 74.3 / 84.3 | 5.33 M |
+
+**What changed between the runs of 17.12. and 18.12.2026**
+(`bench/data/bench_20261217_161607.jsonl`).
 That run left two questions: Ramsey's auto-par runs were one of two times at 8 workers and
 more, and the halves combined by `&&` did not scale. Both are answered, and the list forms
 have a parallel form on every row:
@@ -370,9 +417,13 @@ quotients, levels, the environment, hash maps.
   (`appFn!` on a non-application) or ran out of memory; in the earlier benchmarks it
   was wasted work, so their rewrite counts (above, measured before the fix) may now be
   lower.
-- *Massimult:* the net loader's strictness summary does not finish on a program of this
-  size (no result in an hour); the runs here switch it off with bit 131072 (mask
-  395264 = 264192 + 131072), and the compile then takes about 20 s.
+- *Massimult:* the net loader's strictness summary did not finish on a program of this
+  size (no result in an hour), and the runs until 18.12.2026 switched it off with bit
+  131072 (mask 395264). It was two things in Massimult's compiler: a table computed again
+  for every function (repaired), and the value of a `let` walked once for each use of its
+  variable, which doubles with every `let` inside it (the step `let-lift` leaves no such
+  `let`). Since 19.12.2026 the summary takes 4 s of a compile of 20 s, and lean4lean runs
+  with the mask of the other rows.
 
 **Tests** (`examples/`): `L4LUnits.lean` (names, hashes, `Expr` operations, hash maps,
 one `addDecl`), `L4LDiff.lean` and `L4LDiff2.lean` (41 helpers evaluated natively and
@@ -391,7 +442,7 @@ git clone https://github.com/digama0/lean4lean vendor/lean4lean
   && git apply ../../lean4lean/l4lbench.patch && lake build Lean4Lean)
 LP=$(cd vendor/lean4lean && lake env printenv LEAN_PATH)
 LEAN_PATH="$LP:$(pwd)/.lake/build/lib/lean" lean examples/L4LReal.lean
-cd out && MASK=395264 THREADS="1 8" ../run.sh L4LAddZero.lbs
+cd out && THREADS="1 8" ../run.sh L4LAddZero.lbs
 ```
 
 The native column comes from `lean4lean/L4LBench.lean` (an executable the patch adds to
@@ -433,6 +484,45 @@ Each library row checks the theorem with every declaration it depends on (`Nat`,
    separately, which the kernel's interface does not offer as written.
 4. **The compile is the other cost:** the program is the same 861 functions for every
    check (about 2.2 MB of LambdaBase), and each run compiles it again in about 20 s.
+
+**Since 19.12.2026** (the Threadripper, mask 1837056, the benchmark's rows; ms):
+
+| check | rewrites | Massimult 1 w | 8 w | 64 w | lean4lean native | Lean's C++ kernel |
+|---|---:|---:|---:|---:|---:|---:|
+| `Nat.add_zero` | 0.78 M | 24.0 | 29.4 | 29.4 | 0.87 | 0.62 |
+| `Nat.zero_add` | 1.14 M | 34.1 | 40.1 | 41.2 | 1.08 | 0.79 |
+| `Nat.add_comm` | 3.33 M | 91.4 | 100 | 107 | 1.88 | 1.34 |
+| `List.length_append` | 4.92 M | 137 | 148 | 156 | 2.97 | 2.28 |
+| `List.append_assoc` | 2.79 M | 70.3 | 74.8 | 79.5 | 1.52 | 1.24 |
+| `Nat.zero_add` with `rfl` as proof (must fail) | 1.25 M | 36.9 | 45.3 | 49.1 | 1.14 | 0.88 |
+
+Finding 2 is now 28–49× slower than compiled lean4lean, at about 36 M rewrites a second;
+Massimult's compiler writes a `let` where it is used (How it works: a `let` over a `case`),
+which took a third of the rewrites and most of the closures. Finding 3 stands for the
+checker as lean4lean writes it, with a smaller loss (6–33 %).
+
+**Each declaration for itself** (19.12.2026, `examples/L4LReal.lean`: `checkAllPar`). The
+kernel's interface gives no parallel check, but one can be written over it. `withEnvs` adds
+the declarations in order without their checks (`addDecl` with `check := false`; an
+inductive type is added whole, since its recursors come from that) and keeps each
+declaration with the environment before it. `checkRange` then checks each one in its own
+environment, by halves combined with `&&`: no check waits for another. The answer is the
+sequential checker's on all six rows, the rejection included. Rows `L4LPar*`:
+
+| check | rewrites | 1 w | 8 w | 64 w | work/span |
+|---|---:|---:|---:|---:|---:|
+| `Nat.add_zero` | 0.83 M | 24.7 | 16.9 | 17.7 | 14.9 |
+| `Nat.zero_add` | 1.22 M | 35.1 | 22.6 | 26.4 | 16.2 |
+| `Nat.add_comm` | 3.63 M | 96.0 | 46.2 | 56.2 | 18.0 |
+| `List.length_append` | 5.33 M | 144 | 74.3 | 84.3 | 18.1 |
+| `List.append_assoc` | 3.17 M | 76.1 | 55.6 | 62.8 | 17.0 |
+| `Nat.zero_add` with `rfl` as proof (must fail) | 1.34 M | 38.1 | 24.3 | 26.4 | 17.7 |
+
+It does 6–14 % more rewrites than the sequential checker (the first pass, and the `&&` of
+term equality, which now runs both sides) and is 1.4–2.1× faster at 8 workers than at one.
+What bounds it on `Nat.add_comm`: two of its 37 declarations, the proofs of `Nat.succ_add`
+and `Nat.add_comm`, hold 56 % of the checks' rewrites, and the larger takes 25 ms alone, so
+33 ms is the least (2.9×). A proof's own check stays a chain of dependent steps.
 
 
 ## Limits of the prototype

@@ -6,14 +6,14 @@
 # Value, rewrites and transport from the native machine at one worker; work, span and
 # work/span from the oracle of Matrima_Ref (VYN_REF_SPAN) when SPAN=1; wall time on
 # Matrima at each worker count of $THREADS (default "1 4 8"), the best of $REPS
-# (default 3). Every run uses --optimize $MASK, default 788480 (static self-calls, net
-# unpack, the known case; 821248 adds the auto-par pass, bit 32768): the
-# default mask would fold a closed program at compile time.
+# (default 3). Every run uses --optimize $MASK, default 1837056 (static self-calls, net
+# unpack, the known case, the lets that remain as functions; 1869824 adds the auto-par
+# pass, bit 32768): the default mask would fold a closed program at compile time.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${MASSIMULT_ROOT:-$(cd "$HERE/.." && pwd)}"
 LM="$ROOT/build/exec/LambdaMachine"
-MASK=${MASK:-788480}
+MASK=${MASK:-1837056}
 REPS=${REPS:-3}
 THREADS=${THREADS:-"1 4 8"}
 
