@@ -14,7 +14,7 @@ Two tactics that use Massimult's net machine from inside Lean.
 Both translate with `LeanLB` in its checked mode (a `Nat` overflow of 64 bits stops the
 run) and run `LambdaMachine` from the Massimult checkout: `$MASSIMULT_ROOT`, by default
 the parent of the working directory (the repository inside a Massimult checkout). `$MASSIMULT_THREADS` sets the
-workers (default 8). The auto-par pass is on (mask 296960).
+workers (default 8). The auto-par pass is on (mask 1869824).
 -/
 import LeanLB
 
@@ -43,7 +43,7 @@ def runOnNet (aux : Name) : MetaM Result := do
   let child ← IO.Process.spawn {
     cmd := root ++ "/build/exec/LambdaMachine"
     args := #["-l", root ++ "/", "-n", "Matrima", "--oneTimeServer", "--threads", threads,
-              "--optimize", "296960", file.toString]
+              "--optimize", "1869824", file.toString]
     cwd := dir.toString
     stdin := .piped, stdout := .piped, stderr := .null }
   let (stdin, child) ← child.takeStdin

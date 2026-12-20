@@ -2,6 +2,7 @@
 ; %autopar library __LeanRT
 ; %autopar assoc __LeanRT.andPar unit Bool.true comm
 ; %autopar assoc __LeanRT.orPar unit Bool.false comm
+; %autopar range List.range
 (lambdabase 2
   (module LeanLB)
   (main LeanLB.main)
@@ -11,7 +12,7 @@
   (func Props.allRange (lam (%_uniq.1 %_uniq.2 %_uniq.3) (app (lam (%_uniq.6) (case %_uniq.6 (alt Bool.false %%v1 (app (lam (%_uniq.8) (app (call __LeanRT.andPar) (app (call Props.allRange) %_uniq.1 %_uniq.2 %_uniq.8) (app (call Props.allRange) %_uniq.1 %_uniq.8 %_uniq.3))) (app (op shiftRInt) (app (op plusInt) %_uniq.2 %_uniq.3) (int 1)))) (alt Bool.true %%v4 (case (app (op ltInt) %_uniq.2 %_uniq.3) (alt Bool.false %%v5 %_uniq.6) (alt Bool.true %%v6 (app %_uniq.1 %_uniq.2)))))) (app (op leInt) %_uniq.3 (app (op plusInt) %_uniq.2 (int 1))))))
   (func List.range (lam (%_uniq.1) (app (call List.range.loop) %_uniq.1 (inj List.Nil 0 (tuple)))))
   (func List.all._at_.Props.gcdRowsP.spec_0 (lam (%_uniq.1 %_uniq.2) (case %_uniq.2 (alt List.Nil %%v7 (inj Bool.true 1 (tuple))) (alt List.Cons %%v8 (app (lam (%_uniq.6) (app (call __LeanRT.andPar) %_uniq.6 (app (call List.all._at_.Props.gcdRowsP.spec_0) %_uniq.1 (app (sel 2) %%v8)))) (app (call Props.gcdLcmOK) %_uniq.1 (app (sel 1) %%v8)))))))
-  (func List.range.loop (lam (%_uniq.1 %_uniq.2) (case (app (op eqInt) %_uniq.1 (int 0)) (alt Bool.false %%v11 (app (lam (%_uniq.6) (app (call List.range.loop) %_uniq.6 (inj List.Cons 1 (tuple %_uniq.6 %_uniq.2)))) (app (call __LeanRT.natSub) %_uniq.1 (int 1)))) (alt Bool.true %%v12 %_uniq.2))))
+  (func List.range.loop (lam (%_uniq.1 %_uniq.2) (case (app (op eqInt) %_uniq.1 (int 0)) (alt Bool.false %%v11 (app (lam (%_uniq.6) (app (call List.range.loop) %_uniq.6 (inj List.Cons 1 (tuple %_uniq.6 %_uniq.2)))) (app (op subInt) %_uniq.1 (int 1)))) (alt Bool.true %%v12 %_uniq.2))))
   (func Props.gcdLcmOK (lam (%_uniq.1 %_uniq.2) (app (op eqInt) (app (op mulInt) (app (call __LeanRT.natGcd) %_uniq.1 %_uniq.2) (app (call Nat.lcm) %_uniq.1 %_uniq.2)) (app (op mulInt) %_uniq.1 %_uniq.2))))
   (func Nat.lcm (lam (%_uniq.1 %_uniq.2) (app (call __LeanRT.natDiv) (app (op mulInt) %_uniq.1 %_uniq.2) (app (call __LeanRT.natGcd) %_uniq.1 %_uniq.2))))
   (func __LeanRT.natSub (lam (a b) (case (app (op leInt) b a) (alt Data.Bool.False f (int 0)) (alt Data.Bool.True t (app (op subInt) a b)))))

@@ -110,3 +110,60 @@ def realZeroAddByRfl : Bool := checkAll zeroAddByRflDecls
 #lbs_export_kernel realLengthAppend "out/L4LLengthAppend.lbs"
 #lbs_export_kernel realAppendAssoc "out/L4LAppendAssoc.lbs"
 #lbs_export_kernel realZeroAddByRfl "out/L4LZeroAddByRfl.lbs"
+
+/-! The declarations checked each for itself. One pass adds them without their checks and
+keeps the environment each one meets; the checks then run by halves, no one waiting for
+another. An inductive type and the quotient are checked in the first pass: their check is
+their construction. The answer is `checkAll`'s. -/
+
+/-- Each declaration with the environment before it; none where one cannot be added. -/
+def withEnvs : Kernel.Environment → List Declaration →
+    Option (List (Kernel.Environment × Declaration))
+  | _, [] => some []
+  | env, d :: ds =>
+    let whole := match d with
+      | .inductDecl .. | .quotDecl => true
+      | _ => false
+    match Lean4Lean.addDecl env d (check := whole) with
+    | .ok env' => (withEnvs env' ds).map ((env, d) :: ·)
+    | .error _ => none
+
+/-- The check of one declaration in its environment. -/
+def checkOne (env : Kernel.Environment) (d : Declaration) : Bool :=
+  match d with
+  | .inductDecl .. | .quotDecl => true
+  | _ =>
+    match Lean4Lean.addDecl env d with
+    | .ok _ => true
+    | .error _ => false
+
+/-- The checks of `a[lo..hi)`, by halves. -/
+def checkRange (a : Array (Kernel.Environment × Declaration)) (lo hi : Nat) : Bool :=
+  if h : hi ≤ lo + 1 then
+    (if lo < hi then (match a[lo]? with | some (env, d) => checkOne env d | none => true) else true)
+  else
+    let mid := (lo + hi) / 2
+    have : mid - lo < hi - lo := by omega
+    have : hi - mid < hi - lo := by omega
+    checkRange a lo mid && checkRange a mid hi
+termination_by hi - lo
+
+def checkAllPar (ds : List Declaration) : Bool :=
+  match withEnvs (Kernel.Environment.empty `Real) ds with
+  | some ps => let a := ps.toArray; checkRange a 0 a.size
+  | none => false
+
+def parAddZero : Bool := checkAllPar addZeroDecls
+def parZeroAdd : Bool := checkAllPar zeroAddDecls
+def parAddComm : Bool := checkAllPar addCommDecls
+def parLengthAppend : Bool := checkAllPar lengthAppendDecls
+def parAppendAssoc : Bool := checkAllPar appendAssocDecls
+def parZeroAddByRfl : Bool := checkAllPar zeroAddByRflDecls
+
+#eval (parAddZero, parZeroAdd, parAddComm, parLengthAppend, parAppendAssoc, parZeroAddByRfl)
+#lbs_export_kernel parAddZero "out/L4LParAddZero.lbs"
+#lbs_export_kernel parZeroAdd "out/L4LParZeroAdd.lbs"
+#lbs_export_kernel parAddComm "out/L4LParAddComm.lbs"
+#lbs_export_kernel parLengthAppend "out/L4LParLengthAppend.lbs"
+#lbs_export_kernel parAppendAssoc "out/L4LParAppendAssoc.lbs"
+#lbs_export_kernel parZeroAddByRfl "out/L4LParZeroAddByRfl.lbs"

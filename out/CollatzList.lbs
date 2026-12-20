@@ -2,6 +2,7 @@
 ; %autopar library __LeanRT
 ; %autopar assoc __LeanRT.andPar unit Bool.true comm
 ; %autopar assoc __LeanRT.orPar unit Bool.false comm
+; %autopar range List.range
 (lambdabase 2
   (module LeanLB)
   (main LeanLB.main)
@@ -10,9 +11,9 @@
   (func Props.collatzList (lam (%_uniq.1) (app (call List.all._at_.Props.collatzList.spec_0) (app (call List.range) %_uniq.1))))
   (func List.range (lam (%_uniq.1) (app (call List.range.loop) %_uniq.1 (inj List.Nil 0 (tuple)))))
   (func List.all._at_.Props.collatzList.spec_0 (lam (%_uniq.1) (case %_uniq.1 (alt List.Nil %%v1 (inj Bool.true 1 (tuple))) (alt List.Cons %%v2 (app (lam (%_uniq.5) (app (call __LeanRT.andPar) %_uniq.5 (app (call List.all._at_.Props.collatzList.spec_0) (app (sel 2) %%v2)))) (app (call Props.collatzOK) (app (sel 1) %%v2)))))))
-  (func List.range.loop (lam (%_uniq.1 %_uniq.2) (case (app (op eqInt) %_uniq.1 (int 0)) (alt Bool.false %%v5 (app (lam (%_uniq.6) (app (call List.range.loop) %_uniq.6 (inj List.Cons 1 (tuple %_uniq.6 %_uniq.2)))) (app (call __LeanRT.natSub) %_uniq.1 (int 1)))) (alt Bool.true %%v6 %_uniq.2))))
+  (func List.range.loop (lam (%_uniq.1 %_uniq.2) (case (app (op eqInt) %_uniq.1 (int 0)) (alt Bool.false %%v5 (app (lam (%_uniq.6) (app (call List.range.loop) %_uniq.6 (inj List.Cons 1 (tuple %_uniq.6 %_uniq.2)))) (app (op subInt) %_uniq.1 (int 1)))) (alt Bool.true %%v6 %_uniq.2))))
   (func Props.collatzOK (lam (%_uniq.1) (app (lam (%_uniq.3) (case %_uniq.3 (alt Bool.false %%v7 (app (call Props.reaches1) (int 500) %_uniq.1)) (alt Bool.true %%v8 %_uniq.3))) (app (op eqInt) %_uniq.1 (int 0)))))
-  (func Props.reaches1 (lam (%_uniq.1 %_uniq.2) (case (app (op eqInt) %_uniq.1 (int 0)) (alt Bool.false %%v9 (app (lam (%_uniq.7) (case %_uniq.7 (alt Bool.false %%v10 (app (lam (%_uniq.8) (case (app (op eqInt) (app (call __LeanRT.natMod) %_uniq.2 (int 2)) (int 0)) (alt Bool.false %%v11 (app (call Props.reaches1) %_uniq.8 (app (op plusInt) (app (op mulInt) (int 3) %_uniq.2) (int 1)))) (alt Bool.true %%v12 (app (call Props.reaches1) %_uniq.8 (app (op shiftRInt) %_uniq.2 (int 1)))))) (app (call __LeanRT.natSub) %_uniq.1 (int 1)))) (alt Bool.true %%v13 %_uniq.7))) (app (op eqInt) %_uniq.2 (int 1)))) (alt Bool.true %%v14 (inj Bool.false 0 (tuple))))))
+  (func Props.reaches1 (lam (%_uniq.1 %_uniq.2) (case (app (op eqInt) %_uniq.1 (int 0)) (alt Bool.false %%v9 (app (lam (%_uniq.7) (case %_uniq.7 (alt Bool.false %%v10 (app (lam (%_uniq.8) (case (app (op eqInt) (app (op andInt) %_uniq.2 (int 1)) (int 0)) (alt Bool.false %%v11 (app (call Props.reaches1) %_uniq.8 (app (op plusInt) (app (op mulInt) (int 3) %_uniq.2) (int 1)))) (alt Bool.true %%v12 (app (call Props.reaches1) %_uniq.8 (app (op shiftRInt) %_uniq.2 (int 1)))))) (app (op subInt) %_uniq.1 (int 1)))) (alt Bool.true %%v13 %_uniq.7))) (app (op eqInt) %_uniq.2 (int 1)))) (alt Bool.true %%v14 (inj Bool.false 0 (tuple))))))
   (func __LeanRT.natSub (lam (a b) (case (app (op leInt) b a) (alt Data.Bool.False f (int 0)) (alt Data.Bool.True t (app (op subInt) a b)))))
   (func __LeanRT.natDiv (lam (a b) (case (app (op eqInt) b (int 0)) (alt Data.Bool.False f (app (op quotInt) a b)) (alt Data.Bool.True t (int 0)))))
   (func __LeanRT.natMod (lam (a b) (case (app (op eqInt) b (int 0)) (alt Data.Bool.False f (app (op remInt) a b)) (alt Data.Bool.True t a))))
