@@ -24,13 +24,12 @@ structure Row where
   /-- The `.lbs` file, from the repository root. -/
   file : String
 
-/-- Static self-calls, the net unpack, the known case, the lets that remain as functions
-(bits 2048, 262144, 524288, 1048576). -/
-def maskWritten : Nat := 1837056
-/-- The same with the auto-par pass (bit 32768). -/
-def maskAutoPar : Nat := 1869824
-/-- lean4lean's programs, as written: the same mask since 19.12.2026 (README, Benchmark). -/
-def maskKernel : Nat := maskWritten
+/-- The endpoint's profile for a program as written: nothing is folded before the run. -/
+def profileWritten : String := "lean"
+/-- The same, and the endpoint parallelises the program. -/
+def profileAutoPar : String := "lean-par"
+/-- lean4lean's programs, as written: the same profile (README, Benchmark). -/
+def profileKernel : String := profileWritten
 
 def b2s (b : Bool) : String := if b then "1" else "0"
 

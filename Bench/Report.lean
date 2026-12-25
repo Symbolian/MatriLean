@@ -32,7 +32,7 @@ def describe (s : String) : String :=
   match netColumn s with
   | some (false, 1) => "the translated program as written on Massimult's combinator-net machine Matrima (matrima_comb_net), one worker; its work is the net's rewrites"
   | some (false, w) => s!"the same at {w} workers; the rewrite count does not depend on the workers, so only the time moves"
-  | some (true, w) => s!"the program through the auto-par pass (optimize {maskAutoPar}), {w} worker{if w == 1 then "" else "s"}: against Massimult {w} the pass's gain"
+  | some (true, w) => s!"the program parallelised by the endpoint (profile {profileAutoPar}), {w} worker{if w == 1 then "" else "s"}: against Massimult {w} the pass's gain"
   | none => match s with
     | "lean-compiled" => "Lean's own compiled code (what native_decide runs), one process a run, the size given at run time; the baseline"
     | "lean-kernel" => "Lean's kernel deciding the statement alone (decide +kernel): the profiler's type checking time"
@@ -106,7 +106,8 @@ def runsText (a : Agg) : String :=
 def sizeLabel (n : Nat) : String := if n == 0 then "" else s!" · n = {fmtInt "," n}"
 
 def spanText (s : Span) : String :=
-  s!"work/span {fmtMs "," s.parallelism} (the oracle of Matrima_Ref, mask {s.mask}: work {fmtInt "," s.work} steps, span {fmtInt "," s.span})"
+  let how := match s.profile with | some p => s!"profile {p}" | none => s!"mask {s.mask}"
+  s!"work/span {fmtMs "," s.parallelism} (the endpoint's oracle, {how}: work {fmtInt "," s.work} steps, span {fmtInt "," s.span})"
 
 /-! ### SVG -/
 
@@ -332,7 +333,9 @@ def provenance (m : Json) : List (String × String) :=
    ("Lean", match (metaS m "lean").splitOn "version " with | _ :: r :: _ => (r.splitOn ",").head! | _ => metaS m "lean"),
    ("Date", metaS m "date"),
    ("Runs", s!"{metaN m "runs"} measured after {metaN m "warmup"} warm-up, median shown; Lean's kernel {metaN m "kernel_runs"} run, limit {metaN m "kernel_limit_s"} s"),
-   ("Optimize masks", s!"{metaN m "mask_written"} as written, {metaN m "mask_autopar"} with the auto-par pass, {metaN m "mask_kernel"} for lean4lean"),
+   (if (getS m "profile_written").isSome
+      then ("Profiles", s!"{metaS m "profile_written"} as written, {metaS m "profile_autopar"} parallelised by the endpoint, {metaS m "profile_kernel"} for lean4lean")
+      else ("Optimize masks", s!"{metaN m "mask_written"} as written, {metaN m "mask_autopar"} with the auto-par pass, {metaN m "mask_kernel"} for lean4lean")),
    ("Memory", s!"a transient systemd unit per cell or run, its cgroup's memory.peak; past {metaN m "memory_limit_mb"} MB it is killed")]
 
 def tableHtml (v : View) (r : Row) : String :=

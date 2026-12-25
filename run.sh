@@ -1,44 +1,46 @@
 #!/usr/bin/env bash
-# Run LeanLB programs on Massimult's net machines and print one Markdown row each.
+# Run LeanLB programs on Massimult's engine Matrima and print one Markdown row each.
 #
-#   MASSIMULT_ROOT=/path/to/Massimult ./run.sh FILE.lbs...
+#   MASSIMULT_ROOT=/path/to/Massimult MATRIMA_HOME=/path/to/an/endpoint ./run.sh FILE.lbs...
 #
-# Value, rewrites and transport from the native machine at one worker; work, span and
-# work/span from the oracle of Matrima_Ref (VYN_REF_SPAN) when SPAN=1; wall time on
-# Matrima at each worker count of $THREADS (default "1 4 8"), the best of $REPS
-# (default 3). Every run uses --optimize $MASK, default 1837056 (static self-calls, net
-# unpack, the known case, the lets that remain as functions; 1869824 adds the auto-par
-# pass, bit 32768): the default mask would fold a closed program at compile time.
+# The client is Massimult's `LambdaMachine`; engine Matrima is an endpoint of this machine
+# (the program `$MATRIMA_HOME/bin/matrima-job`, or `matrima-job` on the search path): a
+# measurement never goes through a service's queue. Value, rewrites and transport at one
+# worker; wall time at each worker count of $THREADS (default "1 4 8"), the best of $REPS
+# (default 3). Every run uses the endpoint's profile $PROFILE, default `lean` (the program
+# as written; `lean-par` lets the endpoint parallelise it): the default profile would fold
+# a closed program before it runs. With SPAN=1 and an endpoint that has the tool
+# `bin/matrima-span`, also work, span and work/span.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${MASSIMULT_ROOT:-$(cd "$HERE/.." && pwd)}"
 LM="$ROOT/build/exec/LambdaMachine"
-MASK=${MASK:-1837056}
+PROFILE=${PROFILE:-lean}
 REPS=${REPS:-3}
 THREADS=${THREADS:-"1 4 8"}
+SPANTOOL=${MATRIMA_HOME:+$MATRIMA_HOME/bin/matrima-span}
 
 run() { # file threads -> output
-  "$LM" -l "$ROOT/" -n Matrima --oneTimeServer --threads "$2" --optimize $MASK "$1" <<<':e' 2>&1
+  "$LM" -l "$ROOT/" -n Matrima --threads "$2" --profile "$PROFILE" "$1" <<<':e' 2>&1
 }
 
+span=0; [ "${SPAN:-0}" = 1 ] && [ -n "$SPANTOOL" ] && [ -x "$SPANTOOL" ] && span=1
 hdr="| program | value | rewrites | transport |"
 sep="|---|---:|---:|---:|"
-[ "${SPAN:-0}" = 1 ] && { hdr="$hdr work | span | work/span |"; sep="$sep---:|---:|---:|"; }
+[ $span = 1 ] && { hdr="$hdr work | span | work/span |"; sep="$sep---:|---:|---:|"; }
 for t in $THREADS; do hdr="$hdr $t w ms |"; sep="$sep---:|"; done
 echo "$hdr"; echo "$sep"
 
 for f in "$@"; do
   out=$(run "$f" 1)
   val=$(grep -Eo '^-?[0-9]+$' <<<"$out" | head -1 || true)
-  [ -n "$val" ] || val="ERR: $(grep -Eo '(Eval|Type|Parse|Load)Error.*' <<<"$out" | head -1 | cut -c1-60)"
+  [ -n "$val" ] || val="ERR: $(grep -Eo '(Eval|Type|Parse|Load)Error.*|the endpoint .*' <<<"$out" | head -1 | cut -c1-60)"
   rw=$(sed -nE 's/^Rewrites *: *([0-9.]+ ?[KMB]?).*/\1/p' <<<"$out" | head -1)
   tr=$(sed -nE 's/^Transport *: *([0-9.]+ ?[KMB]?).*/\1/p' <<<"$out" | head -1)
   row="| $(basename "$f" .lbs) | $val | ${rw:--} | ${tr:--} |"
-  if [ "${SPAN:-0}" = 1 ]; then
-    o=$(VYN_REF_SPAN=1 "$LM" -l "$ROOT/" -n Matrima_Ref --optimize $MASK "$f" <<<':e' 2>&1)
-    w=$(sed -nE 's/.*steps=([0-9]+).*/\1/p' <<<"$o" | head -1)
-    sp=$(sed -nE 's/.*span=([0-9]+).*/\1/p' <<<"$o" | head -1)
-    par=$(sed -nE 's/.*parallelism=([0-9.]+).*/\1/p' <<<"$o" | head -1)
+  if [ $span = 1 ]; then
+    # the tool prints: work span parallelism
+    read -r w sp par < <("$SPANTOOL" "$f" "$PROFILE" 2> /dev/null || echo "- - -")
     row="$row ${w:--} | ${sp:--} | ${par:--} |"
   fi
   for t in $THREADS; do

@@ -18,7 +18,7 @@ Lean source
   │  #lbs_export c "File.lbs"      LeanLB.lean: everything reachable from c
   ▼
 File.lbs                           LambdaBase, format 2, entry LeanLB.main
-  │  LambdaMachine -n Matrima --optimize 1837056 File.lbs
+  │  LambdaMachine -n Matrima --profile lean File.lbs
   ▼
 the value of c (a Bool prints as 0 or 1)
 ```
@@ -100,16 +100,26 @@ functions (it did not before), so every row runs with one mask.
 
 ## Using it
 
-Running a program needs a built Massimult checkout, named by `$MASSIMULT_ROOT` (default:
-the parent directory); translating one needs only Lean.
+Running a program needs Massimult's client, a built Massimult checkout named by
+`$MASSIMULT_ROOT` (default: the parent directory), and an endpoint for its engine Matrima on
+this machine: `$MATRIMA_HOME` names it, else the program `matrima-job` on the search path
+(Massimult's `docs/client-manual`, section 4.2). Translating a program needs only Lean. The
+scripts ask the endpoint for its profile `lean`, which runs a program as written, or
+`lean-par`, with which the endpoint parallelises it; its default profile would fold a closed
+program before it runs. A measurement uses an endpoint program, never a service: a service
+has one queue for all its accounts. `$MATRIMA_ENDPOINT` may name another endpoint program,
+for instance one of an installation that runs the job on another machine; the times of a
+result are those of the machine that ran it.
 
 ```bash
 export MASSIMULT_ROOT=/path/to/Massimult
+export MATRIMA_HOME=/path/to/an/endpoint
 lake build                                   # LeanLB, Props, and the timing executable
 lake env lean examples/First.lean            # four small programs, out/*.lbs
 lake env lean examples/ExportProps.lean      # the nine properties, out/*.lbs (kept here)
-SPAN=1 ./run.sh out/CollatzDC.lbs            # Massimult: value, rewrites, work/span, 1/4/8 workers
-MASK=1869824 ./run.sh out/CollatzList.lbs    # the same with the auto-par pass
+./run.sh out/CollatzDC.lbs                   # Massimult: value, rewrites, 1/4/8 workers
+PROFILE=lean-par ./run.sh out/CollatzList.lbs    # the same, parallelised by the endpoint
+SPAN=1 ./run.sh out/CollatzDC.lbs            # with work/span, where the endpoint has the tool for it
 ./.lake/build/bin/props                      # Lean's compiled code (what native_decide runs)
 ./kernel.sh                                  # Lean's kernel: decide +kernel
 ./scale.sh                                   # kernel, Massimult and compiled Lean at growing sizes
@@ -137,8 +147,9 @@ The systems:
   rows the baseline is Lean's C++ kernel.
 - **Lean kernel:** `decide +kernel`. One run with a limit of 300 s.
 - **lean4lean compiled** and **Lean's C++ kernel**, for the lean4lean rows.
-- **Massimult:** at 1, 8, 16, 32 and 64 workers, as written and with the auto-par pass,
-  with the work/span of the oracle for each row.
+- **Massimult:** at 1, 8, 16, 32 and 64 workers, as written (the endpoint's profile `lean`)
+  and parallelised by it (`lean-par`; the tables' "auto-par"), with the work/span of the
+  oracle for each row where the endpoint has the tool for it (`bin/matrima-span`).
 
 `lake exe leanbench` is the tool (`BenchMain.lean`, `Bench/`):
 
@@ -335,8 +346,9 @@ kernel with a 300 s limit, Massimult with the auto-par pass (best of 3), Lean co
 
 `MassimultTactic.lean` has two tactics. Both translate with LeanLB in its checked mode:
 `Nat` `+`, `*`, `^` and `<<<` stop with "Nat overflow" past 64 bits instead of wrapping.
-Both run `Matrima` on 8 workers with the auto-par pass. `$MASSIMULT_ROOT` (default
-`..`) and `$MASSIMULT_THREADS` change that.
+Both run engine `Matrima` on 8 workers with the endpoint's profile `lean-par`.
+`$MASSIMULT_ROOT` (default `..`) and `$MASSIMULT_THREADS` change that; the endpoint is found
+as the client finds it (`$MATRIMA_ENDPOINT`, `$MATRIMA_HOME`, `matrima-job` on the search path).
 
 **A. `massimult_decide`: Massimult's answer, trusted.** For a closed decidable goal `p`,
 it compiles `decide p`, runs it on the net, and on `true` adds a fresh axiom

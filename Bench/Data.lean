@@ -22,7 +22,10 @@ structure Cell where
   work : Option Float := none
   workUnit : Option String := none
   peakKb : Option Nat := none
+  /-- The optimize mask of a run before 26.12.2026, when the client took one. -/
   mask : Option Nat := none
+  /-- The endpoint's profile of the run. -/
+  profile : Option String := none
   workers : Option Nat := none
   deriving Inhabited
 
@@ -35,7 +38,7 @@ def Cell.toJson (c : Cell) : Json :=
     ("size", Lean.toJson (c.size)), ("system", Lean.toJson (c.system)), ("file", Lean.toJson (c.file)), ("status", Lean.toJson (c.status))] ++
     optJ "note" c.note ++ [("runs_ms", Lean.toJson c.runsMs)] ++ optJ "value" c.value ++
     optJ "work" c.work ++ optJ "work_unit" c.workUnit ++ optJ "peak_mem_kb" c.peakKb ++
-    optJ "mask" c.mask ++ optJ "workers" c.workers)
+    optJ "mask" c.mask ++ optJ "profile" c.profile ++ optJ "workers" c.workers)
 
 def getS (j : Json) (k : String) : Option String := (j.getObjValAs? String k).toOption
 def getN (j : Json) (k : String) : Option Nat := (j.getObjValAs? Nat k).toOption
@@ -49,7 +52,7 @@ def Cell.ofJson (j : Json) : Option Cell := do
          status := (getS j "status").getD "?", note := getS j "note",
          runsMs := ((j.getObjValAs? (Array Float) "runs_ms").toOption).getD #[],
          value := getS j "value", work := getF j "work", workUnit := getS j "work_unit",
-         peakKb := getN j "peak_mem_kb", mask := getN j "mask", workers := getN j "workers" }
+         peakKb := getN j "peak_mem_kb", mask := getN j "mask", profile := getS j "profile", workers := getN j "workers" }
 
 structure Span where
   row : String
@@ -57,16 +60,17 @@ structure Span where
   span : Nat
   parallelism : Float
   rewrites : Option Float
-  mask : Nat
+  mask : Nat := 0
+  profile : Option String := none
 
 def Span.toJson (s : Span) : Json :=
   Json.mkObj ([("kind", Lean.toJson ("span")), ("row", Lean.toJson (s.row)), ("work", Lean.toJson (s.work)), ("span", Lean.toJson (s.span)),
-    ("parallelism", Lean.toJson s.parallelism), ("mask", Lean.toJson (s.mask))] ++ optJ "rewrites" s.rewrites)
+    ("parallelism", Lean.toJson s.parallelism), ("mask", Lean.toJson (s.mask))] ++ optJ "profile" s.profile ++ optJ "rewrites" s.rewrites)
 
 def Span.ofJson (j : Json) : Option Span := do
   some { row := ← getS j "row", work := ← getN j "work", span := ← getN j "span",
          parallelism := ← getF j "parallelism", rewrites := getF j "rewrites",
-         mask := (getN j "mask").getD 0 }
+         mask := (getN j "mask").getD 0, profile := getS j "profile" }
 
 /-- A file's records: its meta object, the last cell of each row and system, the spans. -/
 structure Records where
