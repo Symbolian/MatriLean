@@ -19,7 +19,7 @@ def usage : String :=
   "       leanbench native ROW SIZE\n" ++
   "MASSIMULT_ROOT names the Massimult checkout with the client (default ..); MATRIMA_HOME the endpoint\n" ++
   "of this machine (else matrima-job on the search path); MATRIMA_CPU_ORDER the CPUs in the order\n" ++
-  "workers take them (default: the endpoint's benchmark/cpu-order.sh, else 0, 1, 2, ...)."
+  "workers take them (default: what the endpoint's bin/matrima-cpu-order prints, else 0, 1, 2, ...)."
 
 def commas (s : String) : List String := (s.splitOn ",").map (·.trim) |>.filter (!·.isEmpty)
 
@@ -70,7 +70,7 @@ def main (args : List String) : IO UInt32 := do
     let cpuOrder ← match ← IO.getEnv "MATRIMA_CPU_ORDER" with
       | some s => pure (commas s |>.filterMap (·.toNat?))
       | none =>
-        let o ← sh s!"sh {shq ((home.getD mroot) ++ "/benchmark/cpu-order.sh")} 2>/dev/null"
+        let o ← sh s!"{shq ((home.getD mroot) ++ "/bin/matrima-cpu-order")} 2>/dev/null"
         pure (commas o |>.filterMap (·.toNat?))
     let c0 : Config := { root := root.toString, massimult := mroot, endpoint := home, out := s!"bench/data/bench_{date}.jsonl", cpuOrder }
     match parseRun c0 rest with

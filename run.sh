@@ -39,8 +39,8 @@ for f in "$@"; do
   tr=$(sed -nE 's/^Transport *: *([0-9.]+ ?[KMB]?).*/\1/p' <<<"$out" | head -1)
   row="| $(basename "$f" .lbs) | $val | ${rw:--} | ${tr:--} |"
   if [ $span = 1 ]; then
-    # the tool prints: work span parallelism
-    read -r w sp par < <("$SPANTOOL" "$f" "$PROFILE" 2> /dev/null || echo "- - -")
+    # the tool prints: work span parallelism rewrites
+    read -r w sp par _ < <("$SPANTOOL" "$f" "$PROFILE" 2> /dev/null || echo "- - -")
     row="$row ${w:--} | ${sp:--} | ${par:--} |"
   fi
   for t in $THREADS; do

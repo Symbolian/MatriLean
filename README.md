@@ -2,7 +2,7 @@
 
 A Lean 4 backend for Massimult, built like the Idris 2 backend
 (in Massimult: `docs/Idris2-to-LambdaBase.md`). It takes Lean's own compiled form of a program,
-writes it as a LambdaBase (`.lbs`) program, and the net machine runs it. The question
+writes it as a LambdaBase (`.lbs`) program, and Massimult's engine Matrima runs it. The question
 it answers: on properties that Lean decides by computation (`decide`, `native_decide`),
 how does Massimult compare with Lean's compiled code and with Lean's kernel, and how
 much parallelism does it find in ordinary Lean code?
@@ -42,8 +42,8 @@ the backend never sees them.
 | `Nat.sub`, `Nat.div`, `Nat.mod` | the operation itself (`subInt`, `quotInt`, `remInt`) where an enclosing test gives `b ≤ a` (or `x ≠ 0` for `x - 1`), or the divisor is positive: a literal, or a parameter that every call fills with a positive number; a shift or a mask for a power of two; else the adapter's test and `case` in place of the call where the operands are variables or literals, and the adapters `natSub`, `natDiv`, `natMod` for the rest |
 | `Array` | Massimult's pure array, a tuple (written in place when unique, as Lean's is) |
 
-`List.cons` and `List.nil` are written `List.Cons` and `List.Nil`, so the auto-par pass
-reads Lean's lists as a list family.
+`List.cons` and `List.nil` are written `List.Cons` and `List.Nil`, the form in which an
+endpoint knows a list.
 
 **Parallel `&&` and `||`.** Lean compiles `a && b` to `cases a | false => false |
 true => b`, so `b` is demanded only after `a`: the two halves of a check run one after
@@ -58,16 +58,13 @@ early:
 
 It is never done for a guard such as `n == 1 || loop (n - 1)`, where `b` would recurse
 for ever. The value is the same unless `b` fails where `a` was false: then the run
-reports `b`'s error. The file declares both operators associative and commutative
-(`; %autopar assoc __LeanRT.andPar unit Bool.true comm`), so the auto-par pass turns
-`List.all` into a tree fold (its rule T4).
+reports `b`'s error. Both operators are associative and commutative, which the endpoint's
+profiles for these programs know: parallelised, `List.all` runs as a tree.
 
-A fold over `List.range n` is split by its indices (18.12.2026). A file that holds
-`List.range` says what it is (`; %autopar range List.range`: `List.range n` is the list
-0 .. n-1), and the pass then runs a fold that is called with it -- `List.all`,
-`List.filter`, a `foldl` with a certified operator -- over the index range `[0, n)` by
-halves. A list is built only at a leaf, for a few indices. Without the hint the pass
-builds the whole list first and walks it to halve it, at every level.
+A fold over `List.range n` is split by its indices (18.12.2026). The endpoint's profiles
+for these programs know `List.range n` as the list 0 .. n-1, and a fold that is called
+with it -- `List.all`, `List.filter`, a `foldl` with an associative operator -- runs over
+the index range `[0, n)` by halves. A list is built only at a leaf, for a few indices.
 
 One operation is not kept in the work of the other (18.12.2026). `andPar` runs every
 element, and nothing is lost where the property holds. An `orPar` in an element's work
@@ -80,23 +77,14 @@ the old form.
 
 **The tested variable.** Lean writes `a && b`, `a || b` and `if c then true else e` as
 `let x := c; cases x | false => x | true => b`. The translator keeps that `let` (`x` is
-used twice), and Massimult then passed the other branch as a thunk, which no worker can
-take: the halves combined by `&&` ran on one worker. Massimult's compile step
-`known-case` (bit 524288, in the masks used here) writes the constructor for `x` in the
-alternative and substitutes the `let`, so the `case` tests `c` itself.
+used twice). Until 18.12.2026 the halves combined by `&&` then ran on one worker; with the
+endpoint's profiles for these programs the `case` tests `c` itself, and they do not.
 
 **A `let` over a `case`** (19.12.2026). Lean's code binds every intermediate value with a
-`let`, and a join point is a local function. Massimult compiles a `let` by abstracting its
-variable from the body, and it passes every part of the body that does not use the
-variable as an argument: each alternative of a `case` below the `let` becomes a closure,
-built at every call, and all but one are thrown away. In lean4lean's kernel 80 % of the
-thunks were never evaluated. Two things in Massimult's compiler remove this, both in the
-masks used here. The step `known-case` now also writes a `let` where its variable is
-used (into the alternatives that use it), a join point at its jumps, and a function that
-is one arithmetic term at its calls. The step `let-lift` (bit 1048576) makes each `let`
-that remains a function of the program over its free variables, whose alternatives are
-its own. With both, Massimult's strictness summary also finishes on lean4lean's 860
-functions (it did not before), so every row runs with one mask.
+`let`, and a join point is a local function. Until that day a `let` above a `case` cost a
+closure for each alternative, built at every call, and all but one were thrown away: in
+lean4lean's kernel 80 % of them were never evaluated. The endpoint's profiles for these
+programs no longer pay that, and every row runs with one profile.
 
 ## Using it
 
@@ -161,8 +149,8 @@ The systems:
   line, so the compiler cannot evaluate the row ahead of time.
 
 Every run is in a transient systemd unit, which records its peak memory and stops it at
-40 GiB. The workers are pinned to the first CPUs of Massimult's
-`benchmark/cpu-order.sh`.
+40 GiB. The workers are pinned to the first CPUs of the order the
+endpoint gives (`bin/matrima-cpu-order`; `$MATRIMA_CPU_ORDER` names another).
 
 ```bash
 ./bench.sh                                          # everything
@@ -191,10 +179,9 @@ The run of 19.12.2026 on an AMD Threadripper 9970X (32 cores, 64 threads) is in
 **What changed since the run of 18.12.2026** (`bench/data/bench_20261218.jsonl`). That run
 left the one-worker speed and lean4lean:
 
-- **Massimult's compiler** (How it works: a `let` over a `case`): the step `known-case`
-  writes a `let` and a join point where they are used, and the step `let-lift` makes a `let`
-  that remains a function of the program. The strictness summary now finishes on lean4lean's
-  1,900 functions, so lean4lean runs with the mask of the other rows.
+- **Massimult's compiler** (How it works: a `let` over a `case`): a `let` above a `case` no
+  longer costs a closure for each alternative, and lean4lean runs with the profile of the
+  other rows.
 - **The generated code:** `Nat` division and remainder by the plain operation where the
   divisor is known to be positive.
 - **lean4lean's checker** (C2): a second form that checks each declaration for itself.
@@ -227,13 +214,12 @@ more, and the halves combined by `&&` did not scale. Both are answered, and the 
 have a parallel form on every row:
 
 - **The generated code** (How it works: the tested variable; one operation in the work of
-  the other; `Nat` by the plain operation; the hint for `List.range`).
-- **Massimult's auto-par pass:** a loop whose nil row finishes its accumulator is split
+  the other; `Nat` by the plain operation; a fold over `List.range`).
+- **Massimult's parallelisation:** a loop that ends by finishing its accumulator is split
   (`List.filterTR.loop` ends in `reverse`), and a fold over `List.range n` runs over the
   index range.
-- **Massimult's net machine:** a demand walks a chain of lazy duplications once (Ramsey's
-  two times), and a unit is given away without a walk over the giver's stack (a sequential
-  program lost time with workers).
+- **Massimult's engine:** two losses are gone, Ramsey's doubled times at 8 workers and more,
+  and the time a sequential program lost with workers.
 
 Ms at 1 / 8 / 64 workers, every value equal:
 
@@ -261,13 +247,12 @@ and after the change of the generated code alone.
 
 Apple M3, 8 cores. Nine properties of `Props.lean`, each as `List.all` over a range
 ("list") and split in halves by `allRange`/`countRange` ("halves"), plus a gcd variant
-whose leaves are whole rows checked in sequence. Every value is correct on both net
-engines.
+whose leaves are whole rows checked in sequence. Every value is correct.
 
 - **Lean compiled:** `.lake/build/bin/props`, the code `native_decide` runs, best of 3.
 - **Lean kernel:** `kernel.sh`, `decide +kernel`, limit 180 s.
-- **Massimult:** `run.sh`, `Matrima`, best of 3. "as written" is mask 264192; "auto-par"
-  is 296960. Work/span is the oracle's, with auto-par.
+- **Massimult:** `run.sh`, `Matrima`, best of 3, "as written" and "auto-par" (parallelised
+  by Massimult) as of that day. Work/span is the oracle's, with auto-par.
 
 | property | Lean compiled ms | Lean kernel ms | as written 1 w / 8 w ms | auto-par 1 w / 8 w ms | work/span |
 |---|---:|---:|---:|---:|---:|
@@ -292,8 +277,8 @@ What it shows:
    finishes only those two checks within 180 s; on the others at least 125× faster. The kernel cannot reduce `List.mergeSort` at all (well-founded
    recursion), and reduces the halves form (also well-founded) far more slowly than the
    list form: 123 s against 4.1 s for gcd.
-3. **Parallelism from ordinary Lean code.** With the parallel `&&` and the auto-par
-   pass, the plain `List.all` checks run 3.7–4.9× faster on 8 workers, with no
+3. **Parallelism from ordinary Lean code.** With the parallel `&&` and Massimult's
+   parallelisation, the plain `List.all` checks run 3.7–4.9× faster on 8 workers, with no
    annotation in the Lean source. The gcd check (18 ms) then beats Lean's compiled code
    (21.8 ms).
 4. **`&&` is the obstacle, as Lean compiles it.** Without the parallel `&&`, only a
@@ -307,19 +292,19 @@ What it shows:
    before, 22.6 M now). Parallelising only the outermost loop, or loops above a size,
    would keep both.
 7. **Left sequential.** `filter` then `length` (primes, list) and the merge sort: the
-   pass finds no site in the first. The second has work/span 19 but gains nothing.
+   first is not parallelised. The second has work/span 19 but gains nothing.
    Transport is high where little data moves (primes: 30 M words for 59 M rewrites).
    Not investigated.
 
 **18.12.2026.** Findings 4 to 7 are of that day's translation and machine. The halves
 combined by `&&` scale now (4, 5), `||` in the work of `&&` is sequential again (6), and
-the pass splits `filter` (7). The merge sort is still sequential. The figures are in
+`filter` is split (7). The merge sort is still sequential. The figures are in
 Benchmark above.
 
 ### Against Lean's kernel, at sizes it can finish (14.12.2026)
 
 `scale.sh`: the list forms of Collatz (bound n) and Ramsey (the first m colourings), the
-kernel with a 300 s limit, Massimult with the auto-par pass (best of 3), Lean compiled.
+kernel with a 300 s limit, Massimult parallelised (best of 3), Lean compiled.
 
 | property | size | Lean kernel ms | Massimult 1 w ms | Massimult 8 w ms | Lean compiled ms |
 |---|---:|---:|---:|---:|---:|
@@ -429,13 +414,9 @@ quotients, levels, the environment, hash maps.
   (`appFn!` on a non-application) or ran out of memory; in the earlier benchmarks it
   was wasted work, so their rewrite counts (above, measured before the fix) may now be
   lower.
-- *Massimult:* the net loader's strictness summary did not finish on a program of this
-  size (no result in an hour), and the runs until 18.12.2026 switched it off with bit
-  131072 (mask 395264). It was two things in Massimult's compiler: a table computed again
-  for every function (repaired), and the value of a `let` walked once for each use of its
-  variable, which doubles with every `let` inside it (the step `let-lift` leaves no such
-  `let`). Since 19.12.2026 the summary takes 4 s of a compile of 20 s, and lean4lean runs
-  with the mask of the other rows.
+- *Massimult:* an analysis of its compiler did not finish on a program of this size (no
+  result in an hour), and the runs until 18.12.2026 went without it. Since 19.12.2026 it
+  takes 4 s of a compile of 20 s, and lean4lean runs with the profile of the other rows.
 
 **Tests** (`examples/`): `L4LUnits.lean` (names, hashes, `Expr` operations, hash maps,
 one `addDecl`), `L4LDiff.lean` and `L4LDiff2.lean` (41 helpers evaluated natively and
@@ -462,7 +443,7 @@ lean4lean's lakefile; there: `lake build l4lbench && .lake/build/bin/l4lbench`),
 same declarations at run time and times compiled lean4lean and Lean's C++ kernel
 (`Kernel.Environment.addDeclCore`), best of 5.
 
-**Results, 14.12.2026** (Apple M3, 8 cores; Massimult `Matrima`, mask 395264; ms, Massimult
+**Results, 14.12.2026** (Apple M3, 8 cores; Massimult `Matrima`, the profile of that day; ms, Massimult
 the best of 3, native the best of 5; every value agrees with native Lean):
 
 | check | declarations | value | rewrites | Massimult 1 w | Massimult 8 w | lean4lean native | Lean's C++ kernel |
@@ -497,7 +478,7 @@ Each library row checks the theorem with every declaration it depends on (`Nat`,
 4. **The compile is the other cost:** the program is the same 861 functions for every
    check (about 2.2 MB of LambdaBase), and each run compiles it again in about 20 s.
 
-**Since 19.12.2026** (the Threadripper, mask 1837056, the benchmark's rows; ms):
+**Since 19.12.2026** (the Threadripper, the profile `lean`, the benchmark's rows; ms):
 
 | check | rewrites | Massimult 1 w | 8 w | 64 w | lean4lean native | Lean's C++ kernel |
 |---|---:|---:|---:|---:|---:|---:|

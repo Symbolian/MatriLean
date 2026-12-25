@@ -30,7 +30,7 @@ def displayName (s : String) : String :=
 
 def describe (s : String) : String :=
   match netColumn s with
-  | some (false, 1) => "the translated program as written on Massimult's combinator-net machine Matrima (matrima_comb_net), one worker; its work is the net's rewrites"
+  | some (false, 1) => "the translated program as written on Massimult's engine Matrima, one worker; its work is the engine's rewrites"
   | some (false, w) => s!"the same at {w} workers; the rewrite count does not depend on the workers, so only the time moves"
   | some (true, w) => s!"the program parallelised by the endpoint (profile {profileAutoPar}), {w} worker{if w == 1 then "" else "s"}: against Massimult {w} the pass's gain"
   | none => match s with
@@ -53,7 +53,7 @@ def colorVar (s : String) : String :=
     | "lean-cpp-kernel" => "var(--s-cpp)"
     | _ => "var(--muted)"
 
-/-- The report's order: Lean's systems, then the net's by workers, as written before auto-par. -/
+/-- The report's order: Lean's systems, then Massimult's by workers, as written before auto-par. -/
 def sysKey (s : String) : Nat :=
   match netColumn s with
   | some (false, w) => 1000 + w
@@ -106,7 +106,7 @@ def runsText (a : Agg) : String :=
 def sizeLabel (n : Nat) : String := if n == 0 then "" else s!" · n = {fmtInt "," n}"
 
 def spanText (s : Span) : String :=
-  let how := match s.profile with | some p => s!"profile {p}" | none => s!"mask {s.mask}"
+  let how := (s.profile.map (s!"profile {·}")).getD "its profile unknown"
   s!"work/span {fmtMs "," s.parallelism} (the endpoint's oracle, {how}: work {fmtInt "," s.work} steps, span {fmtInt "," s.span})"
 
 /-! ### SVG -/
@@ -326,16 +326,14 @@ def short (c : String) : String := (c.take 10).copy
 
 def provenance (m : Json) : List (String × String) :=
   [("CPU", s!"{metaS m "cpu"}, {metaN m "nproc"} hardware threads"),
-   ("Workers pinned to", "the first CPUs of " ++ (if metaS m "cpu_order" == "" then "0, 1, 2, …" else "Massimult's benchmark/cpu-order.sh (a core each first, a CCD filled before the next)") ++ "; one-worker and Lean runs on CPU " ++ ((metaS m "cpu_order").splitOn ",").head!),
+   ("Workers pinned to", "the first CPUs of " ++ (if metaS m "cpu_order" == "" then "0, 1, 2, …" else "the endpoint's order (a core each first, a CCD filled before the next)") ++ "; one-worker and Lean runs on CPU " ++ ((metaS m "cpu_order").splitOn ",").head!),
    ("MatriLean commit", short (metaS m "commit") ++ (if metaB m "dirty" then " (dirty working tree)" else "")),
    ("Massimult commit", short (metaS m "massimult_commit") ++ (if metaB m "massimult_dirty" then " (dirty working tree)" else "")),
-   ("Net server", s!"matrima_comb_net, sha256 {metaS m "server_sha256"}, {metaS m "server_compiler"}"),
+   ("Endpoint", s!"sha256 {metaS m "server_sha256"}" ++ (if (metaS m "server_compiler").isEmpty || metaS m "server_compiler" == "?" then "" else s!", {metaS m "server_compiler"}")),
    ("Lean", match (metaS m "lean").splitOn "version " with | _ :: r :: _ => (r.splitOn ",").head! | _ => metaS m "lean"),
    ("Date", metaS m "date"),
    ("Runs", s!"{metaN m "runs"} measured after {metaN m "warmup"} warm-up, median shown; Lean's kernel {metaN m "kernel_runs"} run, limit {metaN m "kernel_limit_s"} s"),
-   (if (getS m "profile_written").isSome
-      then ("Profiles", s!"{metaS m "profile_written"} as written, {metaS m "profile_autopar"} parallelised by the endpoint, {metaS m "profile_kernel"} for lean4lean")
-      else ("Optimize masks", s!"{metaN m "mask_written"} as written, {metaN m "mask_autopar"} with the auto-par pass, {metaN m "mask_kernel"} for lean4lean")),
+   ("Profiles", s!"{metaS m "profile_written"} as written, {metaS m "profile_autopar"} parallelised by the endpoint, {metaS m "profile_kernel"} for lean4lean"),
    ("Memory", s!"a transient systemd unit per cell or run, its cgroup's memory.peak; past {metaN m "memory_limit_mb"} MB it is killed")]
 
 def tableHtml (v : View) (r : Row) : String :=
@@ -354,7 +352,7 @@ def tableHtml (v : View) (r : Row) : String :=
   String.join ((v.systemsOfRow r).map rowHtml) ++ "</tbody></table></div>"
 
 def timingText : String :=
-  "Each system's own time for the computation alone: for Massimult the net server's clock (from the job's arrival to its end, the image load and the answer's build inside; the translation, the client's compile and the transfer outside), for Lean's compiled code and lean4lean a monotonic clock around the forced result in the process, for Lean's kernel the profiler's type checking time of the theorem. A Massimult cell is one client session: the program compiled once, then a warm-up and the measured runs, each a job of its own on a one-time server for the session; Lean's compiled code, lean4lean and the C++ kernel run one process a run, after a warm-up process."
+  "Each system's own time for the computation alone: for Massimult the endpoint's own clock around the reduction (the translation, the compiling and the transfer outside), for Lean's compiled code and lean4lean a monotonic clock around the forced result in the process, for Lean's kernel the profiler's type checking time of the theorem. A Massimult cell is one client session: a warm-up and the measured runs, each a job of its own at the endpoint; Lean's compiled code, lean4lean and the C++ kernel run one process a run, after a warm-up process."
 
 def renderHtml (v : View) : String := Id.run do
   let m := v.metaJ
@@ -363,7 +361,7 @@ def renderHtml (v : View) : String := Id.run do
   let mut out := "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" ++
     "<title>MatriLean benchmark</title>" ++ css ++ "</head><body><div class='wrap'>" ++
     "<h1>MatriLean benchmark</h1><p class='sub'>" ++
-    esc s!"Lean programs on Massimult's net machine against Lean's compiled code and Lean's kernel · {v.rows.length} rows · {metaS m "date"} · {short (metaS m "commit")}" ++ "</p>"
+    esc s!"Lean programs on Massimult's engine Matrima against Lean's compiled code and Lean's kernel · {v.rows.length} rows · {metaS m "date"} · {short (metaS m "commit")}" ++ "</p>"
   out := out ++ "<div class='card prov'>" ++
     String.join ((provenance m).map fun (k, x) => s!"<div><span>{k}</span><span>{esc x}</span></div>") ++
     ((getS m "note").map fun n => s!"<div class='wide'><span>Note</span><span>{esc n}</span></div>").getD "" ++ "</div>"

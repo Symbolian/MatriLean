@@ -1,5 +1,6 @@
 Of the run `bench_20261219` on the Threadripper (32 cores, 64 threads). "Massimult W" is
-the program as written at W workers, "auto-par" the same through the pass. The run before it
+the program as written at W workers, "auto-par" the same parallelised by the endpoint (its
+profile `lean-par`). The run before it
 is `bench_20261218`; the README (Benchmark) says what changed between the two.
 
 **1. Against Lean's compiled code.** On one worker Massimult is 30× slower on the properties,
@@ -52,9 +53,9 @@ larger searches:
 | 999985999949 is composite | 203 | 7.62 | 27× |
 | 1000000009 is a sum of two squares | 103 | 4.94 | 21× |
 
-- **A list form needs the pass.** As written it is one fold: Ramsey takes 91–92 ms and the
-  primes 436–444 ms at every count. With the pass it is as fast as the halves written by hand
-  and does the same work: Collatz 19.39 M rewrites against 19.47 M.
+- **A list form needs the endpoint to parallelise it.** As written it is one fold: Ramsey takes
+  91–92 ms and the primes 436–444 ms at every count. Parallelised it is as fast as the halves
+  written by hand and does the same work: Collatz 19.39 M rewrites against 19.47 M.
 - **Up to 32 workers** a doubling nearly halves the time (Collatz 26.7, 14.5 and 8.57 ms at
   8, 16 and 32).
 - **From 32 to 64,** onto the SMT siblings, 9–14 % are gained; the two squares gain nothing
@@ -63,7 +64,7 @@ larger searches:
 
 **4. Where they do not.**
 
-- **The merge sort:** 154–156 ms at every count, as written and with the pass. The oracle's
+- **The merge sort:** 154–156 ms at every count, as written and parallelised. The oracle's
   work/span is 154 (23 on 18.12.); the machine gains nothing from it.
 - **gcd as a list, as written:** 5× at 8 workers and no more (12.3 ms; 12.6 ms at 64).
 - **Collatz as a list, as written:** 198 ms on one worker, 132–137 ms with workers.
@@ -108,7 +109,6 @@ The sort and gcd are as they were (155 and 63.0 ms).
   the work: of the 37 of `Nat.add_comm`, two proofs hold 56 % of the checks' rewrites, which
   allows 2.9× at most. And one proof's check is a chain of dependent steps, which the
   machine hands from worker to worker when others have no work.
-- **Its mask is the mask of the other rows** (1837056): the strictness summary finishes on
-  it since 19.12.
+- **Its profile is that of the other rows** (`lean`), since 19.12.
 - **Correctness:** all fifteen checks give native Lean's answer, the three rejections
   included.
