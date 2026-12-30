@@ -97,7 +97,9 @@ scripts ask the endpoint for its profile `lean`, which runs a program as written
 program before it runs. A measurement uses an endpoint program, never a service: a service
 has one queue for all its accounts. `$MATRIMA_ENDPOINT` may name another endpoint program,
 for instance one of an installation that runs the job on another machine; the times of a
-result are those of the machine that ran it.
+result are those of the machine that ran it. `run.sh`, `scale.sh` and `bench.sh` end at
+once, with what is wrong, where that variable names a service or `$MASSIMULT_ROOT` holds
+no client; `lake exe leanbench` called by hand and the tactics do not look.
 
 ```bash
 export MASSIMULT_ROOT=/path/to/Massimult

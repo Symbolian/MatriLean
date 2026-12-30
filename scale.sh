@@ -5,6 +5,8 @@
 #   SIZES_C (Collatz bound n), SIZES_R (Ramsey colourings m), LIMIT (kernel seconds).
 set -uo pipefail
 cd "$(dirname "$0")"
+. ./measure-env.sh
+measure_env "${MASSIMULT_ROOT:-$(cd .. && pwd)}"
 SIZES_C=${SIZES_C:-"250 500 1000 2000 4000"}
 SIZES_R=${SIZES_R:-"256 1024 4096 16384"}
 LIMIT=${LIMIT:-300}

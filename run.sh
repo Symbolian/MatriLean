@@ -15,6 +15,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${MASSIMULT_ROOT:-$(cd "$HERE/.." && pwd)}"
 LM="$ROOT/build/exec/LambdaMachine"
+. "$HERE/measure-env.sh"
+measure_env "$ROOT"
 PROFILE=${PROFILE:-lean}
 REPS=${REPS:-3}
 THREADS=${THREADS:-"1 4 8"}

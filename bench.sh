@@ -7,6 +7,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export MASSIMULT_ROOT="${MASSIMULT_ROOT:-$(cd .. && pwd)}"
+. ./measure-env.sh
+measure_env "$MASSIMULT_ROOT"
 lake build
 f="${BENCH_OUT:-bench/data/bench_$(date +%Y%m%d_%H%M%S).jsonl}"
 lake exe leanbench run --out "$f" "$@"
