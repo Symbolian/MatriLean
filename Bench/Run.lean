@@ -10,7 +10,8 @@ namespace Bench
 
 structure Config where
   root : String                 -- this repository
-  massimult : String            -- the Massimult checkout
+  massimult : String            -- the Massimult checkout: the client
+  endpoint : Option String := none  -- $MATRIMA_HOME: the endpoint of this machine
   out : String
   runs : Nat := 3
   warmup : Nat := 1
@@ -53,7 +54,8 @@ def wanted (sel : List String) (x : String) : Bool :=
 /-- The base environment of a unit: a user unit starts from the user manager's, not ours. -/
 def baseEnv : IO (List (String × String)) := do
   let mut e := []
-  for k in ["PATH", "HOME", "LANG", "ELAN_HOME", "LEAN_PATH"] do
+  for k in ["PATH", "HOME", "LANG", "ELAN_HOME", "LEAN_PATH", "MATRIMA_HOME", "MATRIMA_ENDPOINT",
+      "MATRIMA_REMOTE", "MATRIMA_REMOTE_HOME", "MATRIMA_REMOTE_SSH", "TMPDIR"] do
     if let some v ← IO.getEnv k then e := e ++ [(k, v)]
   return e
 
@@ -75,16 +77,16 @@ def statusOf (u : UnitResult) (limitS : Nat) : Option (String × String) :=
   else if u.rc == 124 then some ("timeout", s!"> {limitS} s")
   else none
 
-def matrimaCell (c : Config) (env : List (String × String)) (r : Row) (w : Nat) (mask : Nat)
+def matrimaCell (c : Config) (env : List (String × String)) (r : Row) (w : Nat) (profile : String)
     (sys : String) : IO Cell := do
   let n := c.warmup + c.runs
   let cpus := c.cpus w
   let feed := String.join (List.replicate n ":e\\n")
   let script := s!"printf '{feed}' | timeout {c.timeoutS} taskset -c {cpus} {shq c.lm} -l {shq (c.massimult ++ "/")} " ++
-    s!"-n Matrima --oneTimeServer --threads {w} --optimize {mask} {shq r.file}"
+    s!"-n Matrima --threads {w} --profile {profile} {shq r.file}"
   let u ← runUnit (c.unit (env ++ [("MATRIMA_AFFINITY", cpus)])) c.root script (limitS := c.timeoutS)
   let base : Cell := { row := r.id, group := r.group, title := r.title, size := r.size, system := sys,
-                       file := r.file, status := "ok", peakKb := u.peakKb, mask := some mask, workers := some w }
+                       file := r.file, status := "ok", peakKb := u.peakKb, profile := some profile, workers := some w }
   if let some (st, note) := statusOf u c.timeoutS then return { base with status := st, note := some note }
   let ls := (u.out.splitOn "\n").map fun l => (stripPrompt l).trim
   let times := ls.filterMap fun l =>
@@ -165,22 +167,21 @@ def kernelCell (c : Config) (env : List (String × String)) (r : Row) (prop : St
                                  peakKb := some peak }
   return { base with runsMs := times, value := some r.expected, peakKb := some peak }
 
-def spanOf (c : Config) (env : List (String × String)) (r : Row) (mask : Nat) : IO (Option Span) := do
-  let script := s!"printf ':e\\n' | timeout {c.timeoutS} {shq c.lm} -l {shq (c.massimult ++ "/")} -n Matrima_Ref " ++
-    s!"--optimize {mask} {shq r.file}"
-  let u ← runUnit (c.unit (env ++ [("VYN_REF_SPAN", "1")])) c.root script (limitS := c.timeoutS)
-  let field (k : String) : Option String :=
-    (u.out.splitOn "\n").findSome? fun l =>
-      match l.splitOn (k ++ "=") with
-      | _ :: rest :: _ => (rest.splitOn " ").head?
-      | _ => none
-  let rw := (u.out.splitOn "\n").findSome? fun l =>
-    match l.splitOn "(rewrites " with
-    | _ :: rest :: _ => (rest.splitOn ",").head?.bind (·.toNat?) |>.map (·.toFloat)
-    | _ => none
+/-- Work and span of a program: the figures of the endpoint's tool `bin/matrima-span`, which
+prints `work span parallelism rewrites`. An endpoint without the tool has no such figures. -/
+def spanOf (c : Config) (env : List (String × String)) (r : Row) (profile : String) : IO (Option Span) := do
+  let some home := c.endpoint | return none
+  let tool := home ++ "/bin/matrima-span"
+  unless ← System.FilePath.pathExists tool do return none
+  let script := s!"timeout {c.timeoutS} {shq tool} {shq r.file} {profile}"
+  let u ← runUnit (c.unit env) c.root script (limitS := c.timeoutS)
+  let last := ((u.out.splitOn "\n").map (·.trim)).filter (!·.isEmpty) |>.getLast?
   return do
-    some { row := r.id, work := ← (field "steps").bind (·.toNat?), span := ← (field "span").bind (·.toNat?),
-           parallelism := ← (field "parallelism").bind parseScaled, rewrites := rw, mask }
+    match (← last).splitOn " " with
+    | work :: span :: par :: rest =>
+      some { row := r.id, work := ← work.toNat?, span := ← span.toNat?, parallelism := ← parseScaled par,
+             rewrites := rest.head?.bind (·.toNat?) |>.map (·.toFloat), profile := some profile }
+    | _ => none
 
 /-! ### Preparation -/
 
@@ -226,13 +227,15 @@ def metaJson (c : Config) : IO Json := do
   let mdirty := !(← capture "git" #["status", "--porcelain", "--untracked-files=no"] (some c.massimult)).isEmpty
   let cpu ← sh "lscpu | sed -n 's/^Model name: *//p' | head -1"
   let lean ← capture "lean" #["--version"] (some c.root)
-  let server ← sh s!"sha256sum {shq (c.massimult ++ "/Matrima/matrima_comb_net")} | cut -c1-16"
-  let compiler ← sh s!"strings {shq (c.massimult ++ "/Matrima/matrima_comb_net")} | grep -m1 -E '^GCC: |clang version' "
+  -- the endpoint that was measured: its job runner's program, by a digest
+  let job := (c.endpoint.map (· ++ "/build/exec/matrima-job_app/matrima-job.so")).getD "matrima-job"
+  let server ← sh s!"sha256sum {shq job} 2>/dev/null | cut -c1-16"
+  let compiler := ""
   return Json.mkObj ([("kind", toJson ("meta")), ("date", toJson (date)), ("commit", toJson (commit)), ("dirty", toJson (dirty)),
     ("massimult_commit", toJson (mcommit)), ("massimult_dirty", toJson (mdirty)), ("cpu", toJson (cpu)),
     ("nproc", toJson (← sh "nproc").toNat?), ("lean", toJson (lean)), ("server_sha256", toJson (server)),
     ("server_compiler", toJson (compiler)),
-    ("mask_written", toJson (maskWritten)), ("mask_autopar", toJson (maskAutoPar)), ("mask_kernel", toJson (maskKernel)),
+    ("profile_written", toJson (profileWritten)), ("profile_autopar", toJson (profileAutoPar)), ("profile_kernel", toJson (profileKernel)),
     ("runs", toJson (c.runs)), ("warmup", toJson (c.warmup)), ("workers", toJson c.workers),
     ("kernel_limit_s", toJson (c.kernelLimitS)), ("kernel_runs", toJson (c.kernelRuns)), ("timeout_s", toJson (c.timeoutS)),
     ("memory_limit_mb", toJson (c.memLimitMb)), ("systemd", toJson (c.systemd)),
@@ -272,20 +275,20 @@ def runAll (c : Config) : IO UInt32 := do
           if !fileOk then
             pure { row := r.id, group := r.group, title := r.title, size := r.size, system := sys, file := r.file,
                    status := "not_run", note := some "no .lbs program" }
-          else matrimaCell c env r w (if r.group == "kernel" then maskKernel else if ap then maskAutoPar else maskWritten) sys
+          else matrimaCell c env r w (if r.group == "kernel" then profileKernel else if ap then profileAutoPar else profileWritten) sys
       appendLine c.out cell.toJson
       let t1 ← IO.monoMsNow
       let med := (median cell.runsMs).map (fmtMs ",") |>.getD "–"
       IO.println s!"{r.id} {sys}: {cell.status} {med} ms{(cell.note.map (" — " ++ ·)).getD ""} ({(t1 - t0) / 1000} s)"
       (← IO.getStdout).flush
     if c.span && fileOk && (c.redo || (recs.span? r.id).isNone) && wanted c.systems "span" then
-      let mask := if r.group == "kernel" then maskKernel else maskAutoPar
-      match ← spanOf c env r mask with
+      let profile := if r.group == "kernel" then profileKernel else profileAutoPar
+      match ← spanOf c env r profile with
       | some s =>
         appendLine c.out s.toJson
         IO.println s!"{r.id} span: work {s.work}, span {s.span}, work/span {fmtMs "," s.parallelism}"
         (← IO.getStdout).flush
-      | none => IO.println s!"{r.id} span: no figures"
+      | none => IO.println s!"{r.id} span: no figures (they need an endpoint with bin/matrima-span)"
   return 0
 
 end Bench

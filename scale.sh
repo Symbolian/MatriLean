@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Collatz and Ramsey at sizes Lean's kernel can finish: the kernel (`decide +kernel`),
-# Massimult (with the auto-par pass, 1 and 8 workers) and Lean's compiled code (.lake/build/bin/props), side by
+# Massimult (parallelised by the endpoint, profile lean-par, 1 and 8 workers) and Lean's compiled code (.lake/build/bin/props), side by
 # side. Prints one Markdown table. Run from the repository root after `lake build`.
 #   SIZES_C (Collatz bound n), SIZES_R (Ramsey colourings m), LIMIT (kernel seconds).
 set -uo pipefail
 cd "$(dirname "$0")"
+. ./measure-env.sh
+measure_env "${MASSIMULT_ROOT:-$(cd .. && pwd)}"
 SIZES_C=${SIZES_C:-"250 500 1000 2000 4000"}
 SIZES_R=${SIZES_R:-"256 1024 4096 16384"}
 LIMIT=${LIMIT:-300}
@@ -42,8 +44,8 @@ EOF
   echo "${ms:-ERR}"
 }
 
-massimult() { # file -> "1w 8w" in ms, auto-par, best of 3
-  MASK=1869824 THREADS="1 8" REPS=3 ./run.sh "$1" | tail -1 | awk -F'|' '{print $6"|"$7}'
+massimult() { # file -> "1w 8w" in ms, profile lean-par, best of 3
+  PROFILE=lean-par THREADS="1 8" REPS=3 ./run.sh "$1" | tail -1 | awk -F'|' '{print $6"|"$7}'
 }
 
 native() { ./.lake/build/bin/props "$1" "$2" | awk '{print $3}'; }

@@ -1,5 +1,5 @@
 /-
-Two tactics that use Massimult's net machine from inside Lean.
+Two tactics that use Massimult's engine Matrima from inside Lean.
 
 * `massimult_decide` (A): closes a closed decidable goal `p` by evaluating `decide p` on
   Massimult. Like `native_decide`, the kernel does not re-run the computation: the
@@ -13,8 +13,10 @@ Two tactics that use Massimult's net machine from inside Lean.
 
 Both translate with `LeanLB` in its checked mode (a `Nat` overflow of 64 bits stops the
 run) and run `LambdaMachine` from the Massimult checkout: `$MASSIMULT_ROOT`, by default
-the parent of the working directory (the repository inside a Massimult checkout). `$MASSIMULT_THREADS` sets the
-workers (default 8). The auto-par pass is on (mask 1869824).
+the parent of the working directory (the repository inside a Massimult checkout). The
+engine is an endpoint, found as the client finds it (`$MATRIMA_ENDPOINT`, `$MATRIMA_HOME`,
+`matrima-job` on the search path). `$MASSIMULT_THREADS` sets the workers (default 8). The
+endpoint's profile is `lean-par`: it parallelises the program.
 -/
 import LeanLB
 
@@ -30,7 +32,7 @@ structure Result where
   ms : String
   rewrites : String
 
-/-- Run the program that evaluates the compiled constant `aux` on the native machine. -/
+/-- Run the program that evaluates the compiled constant `aux` on engine Matrima. -/
 def runOnNet (aux : Name) : MetaM Result := do
   let (src, missing, _) ← LeanLB.program aux (checked := true)
   unless missing.isEmpty do
@@ -42,8 +44,8 @@ def runOnNet (aux : Name) : MetaM Result := do
   IO.FS.writeFile file src
   let child ← IO.Process.spawn {
     cmd := root ++ "/build/exec/LambdaMachine"
-    args := #["-l", root ++ "/", "-n", "Matrima", "--oneTimeServer", "--threads", threads,
-              "--optimize", "1869824", file.toString]
+    args := #["-l", root ++ "/", "-n", "Matrima", "--threads", threads,
+              "--profile", "lean-par", file.toString]
     cwd := dir.toString
     stdin := .piped, stdout := .piped, stderr := .null }
   let (stdin, child) ← child.takeStdin
